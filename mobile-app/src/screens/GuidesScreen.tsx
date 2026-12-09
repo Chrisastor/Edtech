@@ -1,0 +1,282 @@
+import React, { useState } from 'react';
+import {
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
+import { simularCambioHashEnServidorMock, USE_MOCK } from '../services/api';
+import { DocumentoLocal, SyncResumen } from '../types/mobile';
+
+interface Props {
+  documentos: DocumentoLocal[];
+  isOnline: boolean;
+  sincronizando: boolean;
+  ultimoResumen: SyncResumen | null;
+  onSyncNow: () => Promise<void>;
+}
+
+export default function GuidesScreen({
+  documentos,
+  isOnline,
+  sincronizando,
+  ultimoResumen,
+  onSyncNow,
+}: Props) {
+  const [docSeleccionado, setDocSeleccionado] = useState<DocumentoLocal | null>(null);
+  const [avisoHash, setAvisoHash] = useState<string | null>(null);
+
+  return (
+    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 32 }}>
+      <View style={styles.syncCard}>
+        <Text style={styles.sectionTitle}>Biblioteca de Guías Offline (SQLite)</Text>
+        <Text style={styles.sectionSub}>
+          Compara el hash SHA-256 local vs. servidor para descargar solo guías nuevas o modificadas.
+        </Text>
+
+        <View style={styles.btnRow}>
+          <TouchableOpacity
+            style={[
+              styles.syncBtn,
+              (!isOnline || sincronizando) && styles.btnDisabled,
+            ]}
+            disabled={!isOnline || sincronizando}
+            onPress={onSyncNow}
+          >
+            <Text style={styles.syncBtnText}>
+              {sincronizando
+                ? 'Sincronizando...'
+                : isOnline
+                ? 'Sincronizar Guías (SHA-256)'
+                : 'Sin red (Lectura Offline Activa)'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {USE_MOCK ? (
+          <TouchableOpacity
+            style={styles.mockBtn}
+            onPress={() => {
+              simularCambioHashEnServidorMock();
+              setAvisoHash(
+                'Se modificó el SHA-256 de Ciencias 4° en el servidor simulado. Presiona "Sincronizar Guías" para ver la descarga diferencial (1 descargada, 2 omitidas).'
+              );
+            }}
+          >
+            <Text style={styles.mockBtnText}>
+              Simular actualización de 1 guía en servidor (Prueba QA SHA-256)
+            </Text>
+          </TouchableOpacity>
+        ) : null}
+
+        {avisoHash ? (
+          <View style={styles.infoBox}>
+            <Text style={styles.infoText}>{avisoHash}</Text>
+          </View>
+        ) : null}
+
+        {ultimoResumen ? (
+          <View style={styles.summaryBox}>
+            <Text style={styles.summaryTitle}>Resultado última sincronización:</Text>
+            <Text style={styles.summaryText}>{ultimoResumen.detalle}</Text>
+          </View>
+        ) : null}
+      </View>
+
+      <Text style={styles.listHeader}>
+        Guías guardadas en el dispositivo ({documentos.length})
+      </Text>
+
+      {documentos.length === 0 ? (
+        <View style={styles.emptyBox}>
+          <Text style={styles.emptyText}>
+            Aún no hay guías en SQLite. Presiona "Sincronizar Guías" con conexión para descargarlas y poder leerlas sin señal.
+          </Text>
+        </View>
+      ) : (
+        documentos.map((doc) => (
+          <TouchableOpacity
+            key={doc.documento_id}
+            style={styles.docCard}
+            onPress={() => setDocSeleccionado(doc)}
+          >
+            <View style={styles.docHeader}>
+              <Text style={styles.oaBadge}>{doc.objetivo_oa}</Text>
+              <Text style={styles.syncBadge}>OFFLINE OK</Text>
+            </View>
+            <Text style={styles.docTitle}>{doc.titulo_guia}</Text>
+            <Text style={styles.docMeta}>
+              Archivo: {doc.nombre_archivo} • {(doc.peso_bytes / 1024).toFixed(1)} KB
+            </Text>
+            <Text style={styles.hashText} numberOfLines={1}>
+              SHA-256: {doc.hash_sha256}
+            </Text>
+            <Text style={styles.tapHint}>Tocar para abrir contenido sin conexión →</Text>
+          </TouchableOpacity>
+        ))
+      )}
+
+      <Modal visible={Boolean(docSeleccionado)} animationType="slide" transparent>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard}>
+            <Text style={styles.oaBadge}>{docSeleccionado?.objetivo_oa}</Text>
+            <Text style={styles.modalTitle}>{docSeleccionado?.titulo_guia}</Text>
+            <Text style={styles.modalMeta}>
+              Ruta local: {docSeleccionado?.local_uri}
+            </Text>
+            <ScrollView style={styles.modalBody}>
+              <Text style={styles.modalContent}>
+                {docSeleccionado?.resumen_offline ||
+                  'Guía PDF almacenada localmente en el dispositivo y lista para lectura sin conexión.'}
+              </Text>
+            </ScrollView>
+            <TouchableOpacity
+              style={styles.closeBtn}
+              onPress={() => setDocSeleccionado(null)}
+            >
+              <Text style={styles.closeBtnText}>Cerrar Guía</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, padding: 14, backgroundColor: '#F1F5F9' },
+  syncCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 15,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 16,
+  },
+  sectionTitle: { fontSize: 16, fontWeight: '800', color: '#0F172A' },
+  sectionSub: { fontSize: 12, color: '#64748B', marginTop: 3, marginBottom: 12 },
+  btnRow: { flexDirection: 'row', gap: 8 },
+  syncBtn: {
+    flex: 1,
+    backgroundColor: '#4F46E5',
+    paddingVertical: 11,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  btnDisabled: { backgroundColor: '#94A3B8' },
+  syncBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 13 },
+  mockBtn: {
+    marginTop: 8,
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: '#FEF3C7',
+    borderWidth: 1,
+    borderColor: '#FDE68A',
+  },
+  mockBtnText: { color: '#92400E', fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  infoBox: {
+    marginTop: 8,
+    padding: 9,
+    borderRadius: 8,
+    backgroundColor: '#EFF6FF',
+    borderWidth: 1,
+    borderColor: '#BFDBFE',
+  },
+  infoText: { fontSize: 11, color: '#1E40AF' },
+  summaryBox: {
+    marginTop: 10,
+    padding: 10,
+    borderRadius: 10,
+    backgroundColor: '#ECFDF5',
+    borderWidth: 1,
+    borderColor: '#A7F3D0',
+  },
+  summaryTitle: { fontSize: 11, fontWeight: '800', color: '#065F46' },
+  summaryText: { fontSize: 12, color: '#065F46', marginTop: 2 },
+  listHeader: {
+    fontSize: 12,
+    fontWeight: '800',
+    color: '#475569',
+    textTransform: 'uppercase',
+    marginBottom: 8,
+  },
+  emptyBox: {
+    backgroundColor: '#FFFFFF',
+    padding: 18,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+  },
+  emptyText: { fontSize: 13, color: '#64748B', textAlign: 'center' },
+  docCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 14,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 10,
+  },
+  docHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 6,
+    gap: 8,
+  },
+  oaBadge: {
+    backgroundColor: '#EEF2FF',
+    color: '#3730A3',
+    fontSize: 11,
+    fontWeight: '700',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    alignSelf: 'flex-start',
+  },
+  syncBadge: {
+    backgroundColor: '#DCFCE7',
+    color: '#166534',
+    fontSize: 10,
+    fontWeight: '800',
+    paddingHorizontal: 7,
+    paddingVertical: 3,
+    borderRadius: 6,
+  },
+  docTitle: { fontSize: 14, fontWeight: '700', color: '#0F172A' },
+  docMeta: { fontSize: 11, color: '#64748B', marginTop: 4 },
+  hashText: { fontSize: 10, color: '#94A3B8', marginTop: 4, fontFamily: 'monospace' },
+  tapHint: { fontSize: 11, color: '#4F46E5', fontWeight: '700', marginTop: 8 },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(15,23,42,0.55)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    backgroundColor: '#FFFFFF',
+    borderRadius: 16,
+    padding: 18,
+    maxHeight: '80%',
+  },
+  modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A', marginTop: 8 },
+  modalMeta: { fontSize: 10, color: '#64748B', marginTop: 4, marginBottom: 12 },
+  modalBody: {
+    backgroundColor: '#F8FAFC',
+    padding: 12,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 14,
+  },
+  modalContent: { fontSize: 14, color: '#1E293B', lineHeight: 21 },
+  closeBtn: {
+    backgroundColor: '#0F172A',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+  },
+  closeBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+});

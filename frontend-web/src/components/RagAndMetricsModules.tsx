@@ -1,5 +1,13 @@
 import React, { useEffect, useState } from 'react';
-import { FileUp, BarChart3, CheckCircle2, AlertTriangle, Upload, ShieldCheck } from 'lucide-react';
+import {
+  FileUp,
+  BarChart3,
+  CheckCircle2,
+  AlertTriangle,
+  Upload,
+  ShieldCheck,
+  Layers,
+} from 'lucide-react';
 import {
   AsignaturaOut,
   CursoOut,
@@ -7,6 +15,7 @@ import {
   MetricasCursoResponse,
 } from '../types/api';
 import { apiService } from '../services/api';
+import { useAuth } from '../context/AuthContext';
 
 interface Props {
   vista: 'guias' | 'metricas';
@@ -23,11 +32,14 @@ export default function RagAndMetricsModules({
   documentos,
   onRefresh,
 }: Props) {
+  const { esCoordinadorUTP } = useAuth();
+
   const [asignaturaId, setAsignaturaId] = useState(asignaturas[0]?.asignatura_id || '');
   const [tituloGuia, setTituloGuia] = useState('');
   const [objetivoOa, setObjetivoOa] = useState('');
   const [activoRag, setActivoRag] = useState(true);
   const [archivoPdf, setArchivoPdf] = useState<File | null>(null);
+  const [fileInputKey, setFileInputKey] = useState(0);
   const [subiendo, setSubiendo] = useState(false);
   const [resultadoUpload, setResultadoUpload] = useState<DocumentoCurricularOut | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -38,27 +50,48 @@ export default function RagAndMetricsModules({
   const [cargandoMetricas, setCargandoMetricas] = useState(false);
 
   useEffect(() => {
-    if (!cursoMetricaId && cursos.length > 0) {
+    if (asignaturas.length > 0 && !asignaturas.some((a) => a.asignatura_id === asignaturaId)) {
+      setAsignaturaId(asignaturas[0].asignatura_id);
+    } else if (asignaturas.length === 0) {
+      setAsignaturaId('');
+    }
+  }, [asignaturas, asignaturaId]);
+
+  useEffect(() => {
+    if (cursos.length > 0 && !cursos.some((c) => c.curso_id === cursoMetricaId)) {
       setCursoMetricaId(cursos[0].curso_id);
+    } else if (cursos.length === 0) {
+      setCursoMetricaId('');
     }
   }, [cursos, cursoMetricaId]);
 
   useEffect(() => {
-    if (vista !== 'metricas' || !cursoMetricaId) return;
+    if (vista !== 'metricas' || !cursoMetricaId) {
+      if (vista !== 'metricas') {
+        setError(null);
+      }
+      return;
+    }
+
     let cancelado = false;
     setCargandoMetricas(true);
     setError(null);
+
     apiService
       .obtenerMetricasCurso(cursoMetricaId)
       .then((data) => {
         if (!cancelado) setMetricas(data);
       })
       .catch((err) => {
-        if (!cancelado) setError(err instanceof Error ? err.message : 'Error cargando métricas.');
+        if (!cancelado) {
+          setMetricas(null);
+          setError(err instanceof Error ? err.message : 'Error cargando métricas.');
+        }
       })
       .finally(() => {
         if (!cancelado) setCargandoMetricas(false);
       });
+
     return () => {
       cancelado = true;
     };
@@ -66,30 +99,45 @@ export default function RagAndMetricsModules({
 
   const handleSubirPdf = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (esCoordinadorUTP) return;
     setError(null);
     setResultadoUpload(null);
+
     const targetAsig = asignaturaId || asignaturas[0]?.asignatura_id;
+    const tituloLimpio = tituloGuia.trim();
+    const oaLimpio = objetivoOa.trim();
+
     if (!targetAsig) {
       setError('Primero crea o selecciona una asignatura.');
+      return;
+    }
+    if (!tituloLimpio || !oaLimpio) {
+      setError('Completa el título de la guía y el Objetivo de Aprendizaje (OA).');
       return;
     }
     if (!archivoPdf) {
       setError('Debes adjuntar un archivo en formato PDF.');
       return;
     }
+    if (!archivoPdf.name.toLowerCase().endsWith('.pdf')) {
+      setError('Solo se permiten archivos en formato PDF (.pdf).');
+      return;
+    }
+
     setSubiendo(true);
     try {
       const resp = await apiService.subirYVectorizarPDF({
-        asignatura_id: targetAsig,
-        titulo_guia: tituloGuia.trim(),
-        objetivo_oa: objetivoOa.trim(),
-        activo_rag: activoRag,
-        archivo_pdf: archivoPdf,
+        asignaturaId: targetAsig,
+        tituloGuia: tituloLimpio,
+        objetivoOa: oaLimpio,
+        activoRag,
+        archivoPdf,
       });
       setResultadoUpload(resp);
       setTituloGuia('');
       setObjetivoOa('');
       setArchivoPdf(null);
+      setFileInputKey((k) => k + 1);
       await onRefresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Error al subir y vectorizar el PDF.');
@@ -112,8 +160,14 @@ export default function RagAndMetricsModules({
             Carga de Guías PDF e Indexación RAG (pgvector)
           </h2>
           <p className="text-xs text-slate-500 mb-5">
-            Sube guías digitales con texto seleccionable (`POST /api/v1/documentos/subir-y-vectorizar`). Se genera hash SHA-256 para sincronización diferencial móvil.
+            Sube guías digitales con texto seleccionable (<code>POST /api/v1/documentos/subir-y-vectorizar</code>). Se genera hash SHA-256 para sincronización diferencial móvil.
           </p>
+
+          {esCoordinadorUTP && (
+            <div className="mb-4 p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-800 text-xs">
+              Vista de supervisión institucional (<strong>COORDINADOR_UTP</strong>): la carga y vectorización de guías corresponde al rol <strong>DOCENTE</strong>.
+            </div>
+          )}
 
           {error && (
             <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-sm flex items-center gap-2">
@@ -137,79 +191,82 @@ export default function RagAndMetricsModules({
             </div>
           )}
 
-          <form onSubmit={handleSubirPdf} className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">Asignatura</label>
-              <select
-                value={asignaturaId || asignaturas[0]?.asignatura_id || ''}
-                onChange={(e) => setAsignaturaId(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-              >
-                {asignaturas.map((a) => (
-                  <option key={a.asignatura_id} value={a.asignatura_id}>
-                    {a.nombre_asignatura} ({a.codigo_mineduc})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Objetivo de Aprendizaje (OA)
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="Ej: OA 11 - Estados de la materia"
-                value={objetivoOa}
-                onChange={(e) => setObjetivoOa(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Título de la Guía
-              </label>
-              <input
-                type="text"
-                required
-                placeholder="Ej: Guía de Aprendizaje Ciencias Naturales 4° Básico"
-                value={tituloGuia}
-                onChange={(e) => setTituloGuia(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
-              />
-            </div>
-            <div className="md:col-span-2">
-              <label className="block text-xs font-semibold text-slate-600 mb-1">
-                Archivo PDF curricular
-              </label>
-              <input
-                type="file"
-                accept="application/pdf,.pdf"
-                onChange={(e) => setArchivoPdf(e.target.files?.[0] || null)}
-                className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
-              />
-            </div>
-            <div className="md:col-span-2 flex items-center justify-between flex-wrap gap-3">
-              <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+          {!esCoordinadorUTP && (
+            <form onSubmit={handleSubirPdf} className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">Asignatura</label>
+                <select
+                  value={asignaturaId}
+                  onChange={(e) => setAsignaturaId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                >
+                  {asignaturas.map((a) => (
+                    <option key={a.asignatura_id} value={a.asignatura_id}>
+                      {a.nombre_asignatura} ({a.codigo_mineduc})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Objetivo de Aprendizaje (OA)
+                </label>
                 <input
-                  type="checkbox"
-                  checked={activoRag}
-                  onChange={(e) => setActivoRag(e.target.checked)}
-                  className="rounded text-indigo-600"
+                  type="text"
+                  required
+                  placeholder="Ej: OA 11 - Estados de la materia"
+                  value={objetivoOa}
+                  onChange={(e) => setObjetivoOa(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
                 />
-                Habilitar inmediatamente para consultas del Tutor IA (activo_rag)
-              </label>
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Título de la Guía
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ej: Guía de Aprendizaje Ciencias Naturales 4° Básico"
+                  value={tituloGuia}
+                  onChange={(e) => setTituloGuia(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm"
+                />
+              </div>
+              <div className="md:col-span-2">
+                <label className="block text-xs font-semibold text-slate-600 mb-1">
+                  Archivo PDF curricular
+                </label>
+                <input
+                  key={fileInputKey}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  onChange={(e) => setArchivoPdf(e.target.files?.[0] || null)}
+                  className="w-full text-sm text-slate-600 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700 hover:file:bg-indigo-100"
+                />
+              </div>
+              <div className="md:col-span-2 flex items-center justify-between flex-wrap gap-3">
+                <label className="flex items-center gap-2 text-sm text-slate-700 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={activoRag}
+                    onChange={(e) => setActivoRag(e.target.checked)}
+                    className="rounded text-indigo-600"
+                  />
+                  Habilitar inmediatamente para consultas del Tutor IA (activo_rag)
+                </label>
 
-              <button
-                type="submit"
-                disabled={subiendo}
-                className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold flex items-center gap-2"
-              >
-                <Upload className="w-4 h-4" />
-                {subiendo ? 'Extrayendo y vectorizando...' : 'Subir y Vectorizar PDF'}
-              </button>
-            </div>
-          </form>
+                <button
+                  type="submit"
+                  disabled={subiendo}
+                  className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white rounded-lg text-sm font-semibold flex items-center gap-2"
+                >
+                  <Upload className="w-4 h-4" />
+                  {subiendo ? 'Extrayendo y vectorizando...' : 'Subir y Vectorizar PDF'}
+                </button>
+              </div>
+            </form>
+          )}
         </div>
 
         <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
@@ -224,9 +281,20 @@ export default function RagAndMetricsModules({
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="font-bold text-slate-900 text-sm">{doc.titulo_guia}</p>
-                  <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-100 text-indigo-800">
-                    {doc.objetivo_oa}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`px-2 py-0.5 text-[11px] font-semibold rounded-full ${
+                        doc.activo_rag
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-200 text-slate-600'
+                      }`}
+                    >
+                      {doc.activo_rag ? 'RAG Activo' : 'RAG Inactivo'}
+                    </span>
+                    <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-100 text-indigo-800">
+                      {doc.objetivo_oa}
+                    </span>
+                  </div>
                 </div>
                 <p className="text-xs text-slate-600">
                   {nombreAsignatura(doc.asignatura_id)} • Archivo: {doc.nombre_archivo} (
@@ -243,20 +311,61 @@ export default function RagAndMetricsModules({
     );
   }
 
-  // VISTA MÉTRICAS ANONIMIZADAS (KPI-03)
-  const entradasTopicos = metricas
-    ? Object.entries(metricas.objetivos_aprendizaje_mas_consultados).sort((a, b) => b[1] - a[1])
+  // VISTA MÉTRICAS ANONIMIZADAS (KPI-03 + ANALÍTICA UTP)
+  const entradasTopicos: Array<[string, number]> = metricas
+    ? Object.entries(metricas.objetivos_aprendizaje_mas_consultados || {})
+        .map(([topico, val]): [string, number] => [topico, Number(val) || 0])
+        .sort((a, b) => b[1] - a[1])
     : [];
   const maxValor = Math.max(...entradasTopicos.map(([, v]) => v), 1);
+  const guiasActivas = documentos.filter((d) => d.activo_rag).length;
 
   return (
     <div className="space-y-6">
+      {esCoordinadorUTP && (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-600">
+              <Layers className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Cursos Activos</p>
+              <p className="text-2xl font-bold text-slate-900">{cursos.length}</p>
+            </div>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-indigo-50 text-indigo-600">
+              <Layers className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Asignaturas</p>
+              <p className="text-2xl font-bold text-slate-900">{asignaturas.length}</p>
+            </div>
+          </div>
+          <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center gap-3">
+            <div className="p-2.5 rounded-xl bg-emerald-50 text-emerald-600">
+              <FileUp className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-[11px] font-semibold uppercase text-slate-500">
+                Guías RAG Activas
+              </p>
+              <p className="text-2xl font-bold text-slate-900">
+                {guiasActivas} / {documentos.length}
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
           <div>
             <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
               <BarChart3 className="w-5 h-5 text-indigo-600" />
-              Panel de Métricas Docentes Anonimizadas (KPI-03)
+              {esCoordinadorUTP
+                ? 'Analítica Curricular y Rendimiento RAG por Curso (UTP)'
+                : 'Panel de Métricas Docentes Anonimizadas (KPI-03)'}
             </h2>
             <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
@@ -282,7 +391,9 @@ export default function RagAndMetricsModules({
           </div>
         )}
 
-        {cargandoMetricas && <p className="text-sm text-slate-500">Cargando métricas del curso...</p>}
+        {cargandoMetricas && (
+          <p className="text-sm text-slate-500">Cargando métricas del curso...</p>
+        )}
 
         {metricas && !cargandoMetricas && (
           <div className="space-y-6">
@@ -317,31 +428,41 @@ export default function RagAndMetricsModules({
               <h3 className="text-sm font-bold text-slate-800 mb-3">
                 Desglose de Objetivos de Aprendizaje (OA) y Contención Guardrails
               </h3>
-              <div className="space-y-3">
-                {entradasTopicos.map(([topico, cantidad]) => {
-                  const esBloqueo =
-                    topico.includes('GUARDRAIL') || topico.includes('FUERA_DE_CONTEXTO');
-                  const ancho = Math.round((cantidad / maxValor) * 100);
-                  return (
-                    <div key={topico}>
-                      <div className="flex justify-between text-xs font-medium mb-1">
-                        <span className={esBloqueo ? 'text-amber-700 font-semibold' : 'text-slate-700'}>
-                          {topico}
-                        </span>
-                        <span className="text-slate-600">{cantidad} consultas</span>
+              {entradasTopicos.length === 0 ? (
+                <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-4">
+                  Aún no hay interacciones RAG registradas para este curso.
+                </p>
+              ) : (
+                <div className="space-y-3">
+                  {entradasTopicos.map(([topico, cantidad]) => {
+                    const esBloqueo =
+                      topico.includes('GUARDRAIL') || topico.includes('FUERA_DE_CONTEXTO');
+                    const ancho = Math.round((cantidad / maxValor) * 100);
+                    return (
+                      <div key={topico}>
+                        <div className="flex justify-between text-xs font-medium mb-1">
+                          <span
+                            className={
+                              esBloqueo ? 'text-amber-700 font-semibold' : 'text-slate-700'
+                            }
+                          >
+                            {topico}
+                          </span>
+                          <span className="text-slate-600">{cantidad} consultas</span>
+                        </div>
+                        <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
+                          <div
+                            style={{ width: `${ancho}%` }}
+                            className={`h-full rounded-full ${
+                              esBloqueo ? 'bg-amber-500' : 'bg-indigo-600'
+                            }`}
+                          />
+                        </div>
                       </div>
-                      <div className="w-full h-3 bg-slate-100 rounded-full overflow-hidden">
-                        <div
-                          style={{ width: `${ancho}%` }}
-                          className={`h-full rounded-full ${
-                            esBloqueo ? 'bg-amber-500' : 'bg-indigo-600'
-                          }`}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
         )}

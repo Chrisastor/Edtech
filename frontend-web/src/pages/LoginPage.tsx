@@ -3,7 +3,9 @@ import { useNavigate } from 'react-router-dom';
 import { GraduationCap, Lock, AlertTriangle } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { USE_MOCK } from '../services/api';
-import { RolNombre } from '../types/api';
+import { RolNombre, RolRegistroPublico } from '../types/api';
+
+const ROLES_PORTAL_WEB: RolNombre[] = ['COORDINADOR_UTP', 'DOCENTE', 'DOCENTE_UTP'];
 
 export default function LoginPage() {
   const { login, register } = useAuth();
@@ -14,12 +16,13 @@ export default function LoginPage() {
   const [password, setPassword] = useState('password123');
   const [nombreVisible, setNombreVisible] = useState('');
   const [aliasInfantil, setAliasInfantil] = useState('');
-  const [rol, setRol] = useState<RolNombre>('DOCENTE_UTP');
+  const [rolPublico, setRolPublico] = useState<RolRegistroPublico>('APODERADO');
   const [error, setError] = useState<string | null>(null);
   const [cargando, setCargando] = useState(false);
 
   const redirigirSegunRol = (rolActivo: RolNombre) => {
-    if (rolActivo === 'DOCENTE_UTP') {
+    const rolLimpio = (rolActivo || '').toString().trim().toUpperCase() as RolNombre;
+    if (ROLES_PORTAL_WEB.includes(rolLimpio)) {
       navigate('/', { replace: true });
     } else {
       navigate('/acceso-denegado', { replace: true });
@@ -29,17 +32,33 @@ export default function LoginPage() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+
+    const correoLimpio = email.trim().toLowerCase();
+    const nombreLimpio = nombreVisible.trim();
+    const aliasLimpio = aliasInfantil.trim();
+
+    if (modo === 'register') {
+      if (!nombreLimpio) {
+        setError('Debes ingresar un nombre visible.');
+        return;
+      }
+      if (rolPublico === 'ESTUDIANTE' && !aliasLimpio) {
+        setError('Debes ingresar un alias infantil para proteger la identidad del estudiante.');
+        return;
+      }
+    }
+
     setCargando(true);
     try {
       const sesion =
         modo === 'login'
-          ? await login(email, password)
+          ? await login(correoLimpio, password)
           : await register({
-              email_login: email,
+              email_login: correoLimpio,
               password,
-              nombre_visible: nombreVisible,
-              alias_infantil: rol === 'ESTUDIANTE' ? aliasInfantil : null,
-              nombre_rol: rol,
+              nombre_visible: nombreLimpio,
+              alias_infantil: rolPublico === 'ESTUDIANTE' ? aliasLimpio : null,
+              nombre_rol: rolPublico,
             });
       redirigirSegunRol(sesion.rol_activo);
     } catch (err) {
@@ -49,9 +68,14 @@ export default function LoginPage() {
     }
   };
 
-  const accesoRapido = async (correoDemo: string) => {
+  const accesoRapido = async (
+    correoDemo: string,
+    rolSincronizado: RolRegistroPublico
+  ) => {
     setError(null);
     setCargando(true);
+    setEmail(correoDemo);
+    setRolPublico(rolSincronizado);
     try {
       const sesion = await login(correoDemo, 'password123');
       redirigirSegunRol(sesion.rol_activo);
@@ -70,7 +94,7 @@ export default function LoginPage() {
             <GraduationCap className="w-6 h-6" />
           </div>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Portal Web Docente</h1>
+            <h1 className="text-xl font-bold text-slate-900">Portal Web Académico</h1>
             <p className="text-xs text-slate-500">
               Sistema Multiplataforma IA (1° a 6° Básico — MINEDUC)
             </p>
@@ -134,27 +158,35 @@ export default function LoginPage() {
                   required
                   value={nombreVisible}
                   onChange={(e) => setNombreVisible(e.target.value)}
-                  placeholder="Ej: Prof. Ana Morales"
+                  placeholder="Ej: Apoderado Juan Pérez"
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
                 />
               </div>
 
               <div>
                 <label className="block text-sm font-medium text-slate-700 mb-1">
-                  Rol RBAC
+                  Rol RBAC (Registro Público)
                 </label>
                 <select
-                  value={rol}
-                  onChange={(e) => setRol(e.target.value as RolNombre)}
+                  value={rolPublico}
+                  onChange={(e) => {
+                    const nuevoRol = e.target.value as RolRegistroPublico;
+                    setRolPublico(nuevoRol);
+                    if (nuevoRol !== 'ESTUDIANTE') {
+                      setAliasInfantil('');
+                    }
+                  }}
                   className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white focus:ring-2 focus:ring-indigo-500 outline-none"
                 >
-                  <option value="DOCENTE_UTP">DOCENTE_UTP (Acceso Portal Web)</option>
+                  <option value="APODERADO">APODERADO (Acompañamiento / App Móvil)</option>
                   <option value="ESTUDIANTE">ESTUDIANTE (Para probar bloqueo CP-08)</option>
-                  <option value="APODERADO">APODERADO (Solo App Móvil)</option>
                 </select>
+                <p className="mt-1 text-[11px] text-slate-500">
+                  Las cuentas DOCENTE y COORDINADOR_UTP se aprovisionan de forma protegida.
+                </p>
               </div>
 
-              {rol === 'ESTUDIANTE' && (
+              {rolPublico === 'ESTUDIANTE' && (
                 <div>
                   <label className="block text-sm font-medium text-slate-700 mb-1">
                     Alias infantil (privacidad menores)
@@ -181,7 +213,7 @@ export default function LoginPage() {
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
-              placeholder="docente@colegio.cl"
+              placeholder="correo@colegio.cl"
               className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm focus:ring-2 focus:ring-indigo-500 outline-none"
             />
           </div>
@@ -218,14 +250,14 @@ export default function LoginPage() {
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                onClick={() => accesoRapido('docente@colegio.cl')}
+                onClick={() => accesoRapido('docente@colegio.cl', 'APODERADO')}
                 className="py-2 px-3 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 rounded-lg text-xs font-semibold border border-indigo-200 transition"
               >
                 Entrar como Docente
               </button>
               <button
                 type="button"
-                onClick={() => accesoRapido('estudiante@colegio.cl')}
+                onClick={() => accesoRapido('estudiante@colegio.cl', 'ESTUDIANTE')}
                 className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-semibold border border-rose-200 transition"
               >
                 Probar CP-08 (Alumno)

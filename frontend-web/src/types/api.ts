@@ -1,4 +1,13 @@
-export type RolNombre = 'DOCENTE_UTP' | 'ESTUDIANTE' | 'APODERADO';
+export type RolNombre =
+  | 'COORDINADOR_UTP'
+  | 'DOCENTE'
+  | 'DOCENTE_UTP'
+  | 'ESTUDIANTE'
+  | 'APODERADO';
+
+export type RolRegistroPublico = 'ESTUDIANTE' | 'APODERADO';
+
+export type ModoConsultaRAG = 'ALUMNO' | 'PADRE';
 
 export type GuardrailStatus =
   | 'APROBADO'
@@ -14,6 +23,20 @@ export interface TokenResponse {
   usuario_id: string;
   nombre_visible: string;
   alias_infantil: string | null;
+}
+
+export interface UsuarioRegistroPublico {
+  email_login: string;
+  password: string;
+  nombre_visible: string;
+  alias_infantil?: string | null;
+  nombre_rol: RolRegistroPublico;
+}
+
+export interface UsuarioPersonalCreate {
+  email_login: string;
+  password: string;
+  nombre_visible: string;
 }
 
 export interface UsuarioCreate {
@@ -75,6 +98,7 @@ export interface ComunicadoCreate {
 
 export interface ComunicadoOut extends ComunicadoCreate {
   comunicado_id: string;
+  docente_id?: string;
 }
 
 export interface DocumentoCurricularOut {
@@ -83,10 +107,33 @@ export interface DocumentoCurricularOut {
   titulo_guia: string;
   objetivo_oa: string;
   nombre_archivo: string;
+  ruta_servidor?: string;
   peso_bytes: number;
   hash_sha256: string;
   activo_rag: boolean;
   total_chunks_vectorizados: number;
+}
+
+export interface FuenteCurricular {
+  guia: string;
+  oa: string;
+  pagina: number;
+  similitud: number;
+}
+
+export interface ConsultaRAGRequest {
+  curso_id: string;
+  asignatura_id: string;
+  pregunta: string;
+  modo_consulta: ModoConsultaRAG;
+}
+
+export interface ConsultaRAGResponse {
+  respuesta_tutor: string;
+  similitud_coseno_max: number;
+  guardrail_status: GuardrailStatus;
+  motor_utilizado: string;
+  fuentes_curriculares: FuenteCurricular[];
 }
 
 export interface MetricasCursoResponse {
