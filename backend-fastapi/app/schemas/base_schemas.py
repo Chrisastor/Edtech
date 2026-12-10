@@ -1,8 +1,6 @@
 import uuid
 from datetime import date
-from typing import Literal
-
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class TokenResponse(BaseModel):
@@ -12,45 +10,58 @@ class TokenResponse(BaseModel):
     usuario_id: uuid.UUID
     nombre_visible: str
     alias_infantil: str | None = None
+    codigo_vinculacion: str | None = None
 
 
 class UsuarioRegistroPublico(BaseModel):
     email_login: EmailStr
-    password: str = Field(..., min_length=6)
-    nombre_visible: str = Field(..., min_length=1, max_length=100)
+    password: str = Field(..., min_length=6, max_length=100)
+    nombre_visible: str = Field(..., min_length=2, max_length=100)
     alias_infantil: str | None = Field(default=None, max_length=50)
-    nombre_rol: Literal["ESTUDIANTE", "APODERADO"]
+    nombre_rol: str = Field(..., pattern="^(ESTUDIANTE|APODERADO)$")
+    curso_id: uuid.UUID | None = None
+    codigo_vinculacion: str | None = Field(default=None, pattern=r"^\d{4}$")
+    parentesco: str | None = Field(default="Apoderado Titular", max_length=50)
 
-    @field_validator("email_login", mode="before")
+    @field_validator("email_login")
     @classmethod
-    def normalizar_email(cls, v: str) -> str:
-        return v.strip().lower() if isinstance(v, str) else v
+    def normalizar_email(cls, v: EmailStr) -> str:
+        return str(v).strip().lower()
 
-    @field_validator("nombre_rol", mode="before")
+    @field_validator("nombre_rol")
     @classmethod
     def normalizar_rol(cls, v: str) -> str:
-        return v.strip().upper() if isinstance(v, str) else v
+        return v.strip().upper()
 
-    @field_validator("nombre_visible", "alias_infantil", mode="before")
+    @field_validator("codigo_vinculacion", mode="before")
     @classmethod
-    def limpiar_espacios(cls, v: str | None) -> str | None:
-        return v.strip() if isinstance(v, str) else v
+    def limpiar_codigo(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = str(v).strip()
+        return limpio if limpio else None
 
 
 class UsuarioDocenteCreate(BaseModel):
     email_login: EmailStr
-    password: str = Field(..., min_length=8)
-    nombre_visible: str = Field(..., min_length=1, max_length=100)
+    password: str = Field(..., min_length=8, max_length=100)
+    nombre_visible: str = Field(..., min_length=2, max_length=100)
 
-    @field_validator("email_login", mode="before")
+    @field_validator("email_login")
     @classmethod
-    def normalizar_email(cls, v: str) -> str:
-        return v.strip().lower() if isinstance(v, str) else v
+    def normalizar_email(cls, v: EmailStr) -> str:
+        return str(v).strip().lower()
 
-    @field_validator("nombre_visible", mode="before")
+
+class UsuarioCoordinadorUTPCreate(BaseModel):
+    email_login: EmailStr
+    password: str = Field(..., min_length=10, max_length=100)
+    nombre_visible: str = Field(..., min_length=2, max_length=100)
+
+    @field_validator("email_login")
     @classmethod
-    def limpiar_nombre(cls, v: str) -> str:
-        return v.strip() if isinstance(v, str) else v
+    def normalizar_email(cls, v: EmailStr) -> str:
+        return str(v).strip().lower()
 
 
 class CursoCreate(BaseModel):
@@ -58,80 +69,72 @@ class CursoCreate(BaseModel):
     letra_paralelo: str = Field(..., min_length=1, max_length=1)
     anio_lectivo: int = Field(default=2026, ge=2020, le=2100)
 
-    @field_validator("letra_paralelo", mode="before")
+    @field_validator("letra_paralelo")
     @classmethod
     def normalizar_paralelo(cls, v: str) -> str:
-        return v.strip().upper() if isinstance(v, str) else v
+        return v.strip().upper()
 
 
 class CursoOut(CursoCreate):
-    model_config = ConfigDict(from_attributes=True)
-
     curso_id: uuid.UUID
     docente_jefe_id: uuid.UUID
+
+    class Config:
+        from_attributes = True
 
 
 class AsignaturaCreate(BaseModel):
     curso_id: uuid.UUID
-    nombre_asignatura: str = Field(..., min_length=1, max_length=80)
-    codigo_mineduc: str = Field(
-        ..., min_length=1, max_length=30, description="Ej: HIS04 para Historia 4° Básico"
-    )
+    nombre_asignatura: str = Field(..., min_length=2, max_length=80)
+    codigo_mineduc: str = Field(..., min_length=2, max_length=30)
 
-    @field_validator("codigo_mineduc", mode="before")
+    @field_validator("codigo_mineduc")
     @classmethod
-    def normalizar_codigo_mineduc(cls, v: str) -> str:
-        return v.strip().upper() if isinstance(v, str) else v
-
-    @field_validator("nombre_asignatura", mode="before")
-    @classmethod
-    def limpiar_nombre_asignatura(cls, v: str) -> str:
-        return v.strip() if isinstance(v, str) else v
+    def normalizar_codigo(cls, v: str) -> str:
+        return v.strip().upper()
 
 
 class AsignaturaOut(AsignaturaCreate):
-    model_config = ConfigDict(from_attributes=True)
-
     asignatura_id: uuid.UUID
     docente_id: uuid.UUID
+
+    class Config:
+        from_attributes = True
 
 
 class MatriculaVinculoCreate(BaseModel):
     curso_id: uuid.UUID
     estudiante_id: uuid.UUID
     apoderado_id: uuid.UUID
-    parentesco: str = Field(default="Apoderado Titular", min_length=1, max_length=40)
-
-    @field_validator("parentesco", mode="before")
-    @classmethod
-    def limpiar_parentesco(cls, v: str) -> str:
-        return v.strip() if isinstance(v, str) else v
+    parentesco: str = Field(default="Apoderado Titular", max_length=50)
 
 
 class ComunicadoCreate(BaseModel):
     curso_id: uuid.UUID
-    titulo: str = Field(..., min_length=1, max_length=150)
+    titulo: str = Field(..., min_length=3, max_length=150)
     fecha_evento: date
 
-    @field_validator("titulo", mode="before")
-    @classmethod
-    def limpiar_titulo_comunicado(cls, v: str) -> str:
-        return v.strip() if isinstance(v, str) else v
 
-
-# --- ESQUEMAS DEL MÓDULO 2 (RAG & DOCUMENTOS) ---
 class DocumentoCurricularOut(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
-
     documento_id: uuid.UUID
     asignatura_id: uuid.UUID
-    titulo_guia: str = Field(..., max_length=250)
-    objetivo_oa: str = Field(..., max_length=250)
-    nombre_archivo: str = Field(..., max_length=255)
+    titulo_guia: str
+    objetivo_oa: str
+    nombre_archivo: str
     peso_bytes: int
     hash_sha256: str
     activo_rag: bool
     total_chunks_vectorizados: int = 0
+
+    class Config:
+        from_attributes = True
+
+
+class FuenteCurricularOut(BaseModel):
+    guia: str
+    oa: str
+    pagina: int
+    similitud: float
 
 
 class ConsultaRAGRequest(BaseModel):
@@ -140,22 +143,10 @@ class ConsultaRAGRequest(BaseModel):
     pregunta: str = Field(..., min_length=4, max_length=600)
     modo_consulta: str = Field(default="ALUMNO", pattern="^(ALUMNO|PADRE)$")
 
-    @field_validator("modo_consulta", mode="before")
+    @field_validator("modo_consulta")
     @classmethod
-    def normalizar_modo_consulta(cls, v: str) -> str:
-        return v.strip().upper() if isinstance(v, str) else v
-
-    @field_validator("pregunta", mode="before")
-    @classmethod
-    def limpiar_pregunta(cls, v: str) -> str:
-        return v.strip() if isinstance(v, str) else v
-
-
-class FuenteCurricularOut(BaseModel):
-    guia: str
-    oa: str
-    pagina: int
-    similitud: float
+    def normalizar_modo(cls, v: str) -> str:
+        return v.strip().upper()
 
 
 class ConsultaRAGResponse(BaseModel):

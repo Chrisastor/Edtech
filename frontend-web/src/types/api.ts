@@ -23,6 +23,7 @@ export interface TokenResponse {
   usuario_id: string;
   nombre_visible: string;
   alias_infantil: string | null;
+  codigo_vinculacion?: string | null;
 }
 
 export interface UsuarioRegistroPublico {
@@ -31,6 +32,9 @@ export interface UsuarioRegistroPublico {
   nombre_visible: string;
   alias_infantil?: string | null;
   nombre_rol: RolRegistroPublico;
+  curso_id?: string | null;
+  codigo_vinculacion?: string | null;
+  parentesco?: string | null;
 }
 
 export interface UsuarioPersonalCreate {
@@ -53,11 +57,12 @@ export interface UsuarioResumen {
   alias_infantil: string | null;
   nombre_rol: RolNombre;
   email_login: string;
+  codigo_vinculacion?: string | null;
 }
 
 export interface CursoCreate {
-  nivel_basico: number; // 1 a 6
-  letra_paralelo: string; // 1 caracter
+  nivel_basico: number;
+  letra_paralelo: string;
   anio_lectivo: number;
 }
 
@@ -93,12 +98,11 @@ export interface MatriculaVinculoOut extends MatriculaVinculoCreate {
 export interface ComunicadoCreate {
   curso_id: string;
   titulo: string;
-  fecha_evento: string; // YYYY-MM-DD
+  fecha_evento: string;
 }
 
 export interface ComunicadoOut extends ComunicadoCreate {
   comunicado_id: string;
-  docente_id?: string;
 }
 
 export interface DocumentoCurricularOut {
@@ -107,7 +111,6 @@ export interface DocumentoCurricularOut {
   titulo_guia: string;
   objetivo_oa: string;
   nombre_archivo: string;
-  ruta_servidor?: string;
   peso_bytes: number;
   hash_sha256: string;
   activo_rag: boolean;
@@ -131,7 +134,7 @@ export interface ConsultaRAGRequest {
 export interface ConsultaRAGResponse {
   respuesta_tutor: string;
   similitud_coseno_max: number;
-  guardrail_status: GuardrailStatus;
+  guardrail_status: GuardrailStatus | string;
   motor_utilizado: string;
   fuentes_curriculares: FuenteCurricular[];
 }

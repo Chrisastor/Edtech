@@ -6,28 +6,60 @@ import { apiService } from './services/api';
 import { RolNombre } from './types/api';
 import LoginPage from './pages/LoginPage';
 import DashboardPage from './pages/DashboardPage';
+import FamiliaWorkspacePage from './pages/FamiliaWorkspacePage';
 
-const ROLES_AUTORIZADOS_WEB: RolNombre[] = [
+const ROLES_AUTORIZADOS_DOCENTE: RolNombre[] = [
   'COORDINADOR_UTP',
   'DOCENTE',
   'DOCENTE_UTP',
 ];
 
-function esRolWebAutorizado(rol: RolNombre | string | undefined): boolean {
-  if (!rol) return false;
-  const rolLimpio = rol.toString().trim().toUpperCase() as RolNombre;
-  return ROLES_AUTORIZADOS_WEB.includes(rolLimpio);
+const ROLES_FAMILIA: RolNombre[] = ['ESTUDIANTE', 'APODERADO'];
+
+function normalizarRol(rol: RolNombre | string | undefined): RolNombre | '' {
+  if (!rol) return '';
+  return rol.toString().trim().toUpperCase() as RolNombre;
 }
 
-function ProtectedWebRoute({ children }: { children: React.ReactNode }) {
+function esRolDocenteOUTP(rol: RolNombre | string | undefined): boolean {
+  const rolLimpio = normalizarRol(rol);
+  return rolLimpio !== '' && ROLES_AUTORIZADOS_DOCENTE.includes(rolLimpio);
+}
+
+function esRolFamilia(rol: RolNombre | string | undefined): boolean {
+  const rolLimpio = normalizarRol(rol);
+  return rolLimpio !== '' && ROLES_FAMILIA.includes(rolLimpio);
+}
+
+function destinoPorRol(rol: RolNombre | string | undefined): string {
+  if (esRolDocenteOUTP(rol)) return '/dashboard';
+  if (esRolFamilia(rol)) return '/aula';
+  return '/login';
+}
+
+function ProtectedDocenteRoute({ children }: { children: React.ReactNode }) {
   const { session } = useAuth();
 
   if (!session) {
-    return <Navigate to="/login" replace />;
+    return <Navigate replace to="/login" />;
   }
 
-  if (!esRolWebAutorizado(session.rol_activo)) {
-    return <Navigate to="/acceso-denegado" replace />;
+  if (!esRolDocenteOUTP(session.rol_activo)) {
+    return <Navigate replace to="/acceso-denegado" />;
+  }
+
+  return <>{children}</>;
+}
+
+function ProtectedFamiliaRoute({ children }: { children: React.ReactNode }) {
+  const { session } = useAuth();
+
+  if (!session) {
+    return <Navigate replace to="/login" />;
+  }
+
+  if (!esRolFamilia(session.rol_activo)) {
+    return <Navigate replace to="/dashboard" />;
   }
 
   return <>{children}</>;
@@ -39,11 +71,11 @@ function AccesoDenegadoCP08() {
   const [probando, setProbando] = useState(false);
 
   if (!session) {
-    return <Navigate to="/login" replace />;
+    return <Navigate replace to="/login" />;
   }
 
-  if (esRolWebAutorizado(session.rol_activo)) {
-    return <Navigate to="/" replace />;
+  if (esRolDocenteOUTP(session.rol_activo)) {
+    return <Navigate replace to="/dashboard" />;
   }
 
   const probarBloqueoBackend = async () => {
@@ -74,7 +106,7 @@ function AccesoDenegadoCP08() {
           </div>
           <div>
             <h1 className="text-xl font-bold text-slate-900">
-              Acceso Restringido al Portal Web (CP-08)
+              Acceso Restringido al Panel Docente (CP-08)
             </h1>
             <p className="text-xs text-slate-500">
               Rol activo: <strong>{session.rol_activo}</strong> · Usuario:{' '}
@@ -84,9 +116,10 @@ function AccesoDenegadoCP08() {
         </div>
 
         <p className="text-sm text-slate-600 leading-relaxed">
-          Este portal está reservado para los roles <strong>COORDINADOR_UTP</strong> y{' '}
-          <strong>DOCENTE</strong>. Los perfiles de <strong>ESTUDIANTE</strong> y{' '}
-          <strong>APODERADO</strong> operan en la aplicación móvil.
+          El módulo de gestión curricular está reservado para los roles{' '}
+          <strong>COORDINADOR_UTP</strong> y <strong>DOCENTE</strong>. Como{' '}
+          <strong>{session.rol_activo}</strong> puedes trabajar en tu{' '}
+          <strong>Aula Digital</strong> en este PC o en la aplicación móvil.
         </p>
 
         {resultadoPrueba && (
@@ -96,6 +129,13 @@ function AccesoDenegadoCP08() {
         )}
 
         <div className="flex flex-wrap items-center gap-3 pt-1">
+          <a
+            href="/aula"
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-semibold transition"
+          >
+            Ir a mi Aula Digital
+          </a>
+
           <button
             type="button"
             disabled={probando}
@@ -114,7 +154,7 @@ function AccesoDenegadoCP08() {
             }}
             className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition"
           >
-            <ArrowLeft className="w-3.5 h-3.5" /> Volver a Iniciar Sesión
+            <ArrowLeft className="w-3.5 h-3.5" /> Cerrar Sesión
           </button>
         </div>
       </div>
@@ -124,30 +164,35 @@ function AccesoDenegadoCP08() {
 
 export default function App() {
   const { session } = useAuth();
-  const destinoAutenticado = session
-    ? esRolWebAutorizado(session.rol_activo)
-      ? '/'
-      : '/acceso-denegado'
-    : '/login';
+  const destinoAutenticado = session ? destinoPorRol(session.rol_activo) : '/login';
 
   return (
     <Routes>
       <Route
         path="/login"
         element={
-          session ? <Navigate to={destinoAutenticado} replace /> : <LoginPage />
+          session ? <Navigate replace to={destinoAutenticado} /> : <LoginPage />
         }
       />
       <Route path="/acceso-denegado" element={<AccesoDenegadoCP08 />} />
       <Route
-        path="/"
+        path="/dashboard"
         element={
-          <ProtectedWebRoute>
+          <ProtectedDocenteRoute>
             <DashboardPage />
-          </ProtectedWebRoute>
+          </ProtectedDocenteRoute>
         }
       />
-      <Route path="*" element={<Navigate to={destinoAutenticado} replace />} />
+      <Route
+        path="/aula"
+        element={
+          <ProtectedFamiliaRoute>
+            <FamiliaWorkspacePage />
+          </ProtectedFamiliaRoute>
+        }
+      />
+      <Route path="/" element={<Navigate replace to={destinoAutenticado} />} />
+      <Route path="*" element={<Navigate replace to={destinoAutenticado} />} />
     </Routes>
   );
 }

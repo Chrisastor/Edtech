@@ -17,5 +17,22 @@ services:
       timeout: 5s
       retries: 5
 
+  ollama-gpu:
+    image: ollama/ollama:latest
+    container_name: edtech_ollama_rtx4060
+    restart: always
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollamadata:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]
+
 volumes:
   pgdata:
+  ollamadata:

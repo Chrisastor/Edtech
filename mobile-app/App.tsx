@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   StyleSheet,
@@ -41,8 +41,12 @@ function MainApp() {
   const [consultas, setConsultas] = useState<ConsultaOfflineItem[]>([]);
   const [ultimoResumen, setUltimoResumen] = useState<SyncResumen | null>(null);
 
+  const syncLockRef = useRef(false);
+
   const isOnline = redRealOnline && !forzarOfflineQA;
-  const pendientesCount = consultas.filter((c) => c.estado === 'PENDIENTE').length;
+  const pendientesCount = consultas.filter(
+    (c) => c.estado === 'PENDIENTE' || c.estado === 'ERROR'
+  ).length;
 
   const recargarDesdeSQLite = useCallback(async (sesionActiva: TokenResponse | null) => {
     const docs = await obtenerDocumentosLocales();
@@ -51,6 +55,8 @@ function MainApp() {
       const modo = sesionActiva.rol_activo === 'APODERADO' ? 'PADRE' : 'ALUMNO';
       const cola = await obtenerColaConsultas(modo);
       setConsultas(cola);
+    } else {
+      setConsultas([]);
     }
   }, []);
 
@@ -66,7 +72,8 @@ function MainApp() {
     })();
 
     const unsub = NetInfo.addEventListener((state) => {
-      setRedRealOnline(Boolean(state.isConnected));
+      const conectado = Boolean(state.isConnected && state.isInternetReachable !== false);
+      setRedRealOnline(conectado);
     });
     return () => {
       montado = false;
@@ -75,25 +82,30 @@ function MainApp() {
   }, [recargarDesdeSQLite]);
 
   const sincronizarAhora = useCallback(async () => {
-    if (!sesion || !isOnline || sincronizando) return;
+    if (!sesion || !isOnline || syncLockRef.current) return;
+    syncLockRef.current = true;
     setSincronizando(true);
     try {
       const resumen = await ejecutarSincronizacionCompleta(sesion.access_token);
       setUltimoResumen(resumen);
       await recargarDesdeSQLite(sesion);
     } finally {
+      syncLockRef.current = false;
       setSincronizando(false);
     }
-  }, [sesion, isOnline, sincronizando, recargarDesdeSQLite]);
+  }, [sesion, isOnline, recargarDesdeSQLite]);
 
   // Sincronización automática al recuperar señal con consultas pendientes
   useEffect(() => {
-    if (isOnline && sesion && pendientesCount > 0 && !sincronizando) {
+    if (isOnline && sesion && pendientesCount > 0 && !syncLockRef.current) {
       sincronizarAhora();
     }
-  }, [isOnline, sesion, pendientesCount, sincronizando, sincronizarAhora]);
+  }, [isOnline, sesion, pendientesCount, sincronizarAhora]);
 
   const handleLoginSuccess = async (nuevaSesion: TokenResponse) => {
+    setConsultas([]);
+    setUltimoResumen(null);
+    setTab('guias');
     await guardarSesionLocal(nuevaSesion);
     setSesion(nuevaSesion);
     await recargarDesdeSQLite(nuevaSesion);
@@ -102,7 +114,9 @@ function MainApp() {
   const handleLogout = async () => {
     await borrarSesionLocal();
     setSesion(null);
+    setConsultas([]);
     setUltimoResumen(null);
+    setTab('guias');
   };
 
   if (!listo) {

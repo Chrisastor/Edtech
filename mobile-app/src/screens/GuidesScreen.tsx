@@ -27,6 +27,24 @@ export default function GuidesScreen({
 }: Props) {
   const [docSeleccionado, setDocSeleccionado] = useState<DocumentoLocal | null>(null);
   const [avisoHash, setAvisoHash] = useState<string | null>(null);
+  const [versionMockActiva, setVersionMockActiva] = useState<1 | 2>(1);
+
+  const handleSincronizar = async () => {
+    if (!isOnline || sincronizando) return;
+    setAvisoHash(null);
+    await onSyncNow();
+  };
+
+  const handleSimularCambioHash = () => {
+    simularCambioHashEnServidorMock();
+    const siguienteVersion: 1 | 2 = versionMockActiva === 1 ? 2 : 1;
+    setVersionMockActiva(siguienteVersion);
+    setAvisoHash(
+      siguienteVersion === 2
+        ? 'Se actualizó el SHA-256 de Ciencias 4° (versión 2) en el servidor simulado. Presiona "Sincronizar Guías" para ver la descarga diferencial (1 descargada, 2 omitidas).'
+        : 'Se restauró el SHA-256 original (versión 1) de Ciencias 4° en el servidor simulado. Presiona "Sincronizar Guías" para comprobar el cambio de hash.'
+    );
+  };
 
   return (
     <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 32 }}>
@@ -43,7 +61,7 @@ export default function GuidesScreen({
               (!isOnline || sincronizando) && styles.btnDisabled,
             ]}
             disabled={!isOnline || sincronizando}
-            onPress={onSyncNow}
+            onPress={handleSincronizar}
           >
             <Text style={styles.syncBtnText}>
               {sincronizando
@@ -56,15 +74,7 @@ export default function GuidesScreen({
         </View>
 
         {USE_MOCK ? (
-          <TouchableOpacity
-            style={styles.mockBtn}
-            onPress={() => {
-              simularCambioHashEnServidorMock();
-              setAvisoHash(
-                'Se modificó el SHA-256 de Ciencias 4° en el servidor simulado. Presiona "Sincronizar Guías" para ver la descarga diferencial (1 descargada, 2 omitidas).'
-              );
-            }}
-          >
+          <TouchableOpacity style={styles.mockBtn} onPress={handleSimularCambioHash}>
             <Text style={styles.mockBtnText}>
               Simular actualización de 1 guía en servidor (Prueba QA SHA-256)
             </Text>
@@ -104,11 +114,11 @@ export default function GuidesScreen({
           >
             <View style={styles.docHeader}>
               <Text style={styles.oaBadge}>{doc.objetivo_oa}</Text>
-              <Text style={styles.syncBadge}>OFFLINE OK</Text>
+              <Text style={styles.syncBadge}>{doc.estado_sync || 'OFFLINE OK'}</Text>
             </View>
             <Text style={styles.docTitle}>{doc.titulo_guia}</Text>
             <Text style={styles.docMeta}>
-              Archivo: {doc.nombre_archivo} • {(doc.peso_bytes / 1024).toFixed(1)} KB
+              Archivo: {doc.nombre_archivo} • {((doc.peso_bytes || 0) / 1024).toFixed(1)} KB
             </Text>
             <Text style={styles.hashText} numberOfLines={1}>
               SHA-256: {doc.hash_sha256}
@@ -118,18 +128,27 @@ export default function GuidesScreen({
         ))
       )}
 
-      <Modal visible={Boolean(docSeleccionado)} animationType="slide" transparent>
+      <Modal
+        visible={Boolean(docSeleccionado)}
+        animationType="slide"
+        transparent
+        onRequestClose={() => setDocSeleccionado(null)}
+      >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <Text style={styles.oaBadge}>{docSeleccionado?.objetivo_oa}</Text>
             <Text style={styles.modalTitle}>{docSeleccionado?.titulo_guia}</Text>
             <Text style={styles.modalMeta}>
+              Archivo: {docSeleccionado?.nombre_archivo} • {docSeleccionado?.estado_sync}
+            </Text>
+            <Text style={styles.modalMeta} numberOfLines={2}>
               Ruta local: {docSeleccionado?.local_uri}
             </Text>
             <ScrollView style={styles.modalBody}>
               <Text style={styles.modalContent}>
-                {docSeleccionado?.resumen_offline ||
-                  'Guía PDF almacenada localmente en el dispositivo y lista para lectura sin conexión.'}
+                {docSeleccionado?.resumen_offline?.trim()
+                  ? docSeleccionado.resumen_offline
+                  : 'Guía PDF almacenada localmente en el dispositivo y lista para lectura sin conexión.'}
               </Text>
             </ScrollView>
             <TouchableOpacity
@@ -262,13 +281,14 @@ const styles = StyleSheet.create({
     maxHeight: '80%',
   },
   modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A', marginTop: 8 },
-  modalMeta: { fontSize: 10, color: '#64748B', marginTop: 4, marginBottom: 12 },
+  modalMeta: { fontSize: 10, color: '#64748B', marginTop: 2, marginBottom: 6 },
   modalBody: {
     backgroundColor: '#F8FAFC',
     padding: 12,
     borderRadius: 10,
     borderWidth: 1,
     borderColor: '#E2E8F0',
+    marginTop: 6,
     marginBottom: 14,
   },
   modalContent: { fontSize: 14, color: '#1E293B', lineHeight: 21 },

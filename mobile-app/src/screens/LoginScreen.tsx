@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
+  KeyboardAvoidingView,
+  Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -21,6 +24,7 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
   const [error, setError] = useState<string | null>(null);
 
   const autenticar = async (correo: string, clave: string) => {
+    if (cargando) return;
     setError(null);
     setCargando(true);
     try {
@@ -33,84 +37,115 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
     }
   };
 
+  const usarAccesoRapido = async (correoDemo: string, claveDemo: string) => {
+    setEmail(correoDemo);
+    setPassword(claveDemo);
+    await autenticar(correoDemo, claveDemo);
+  };
+
   return (
-    <View style={styles.container}>
-      <View style={styles.card}>
-        <Text style={styles.badge}>
-          {USE_MOCK ? 'MODO SIMULADO (MOCK)' : 'FASTAPI REAL'} • OFFLINE-FIRST
-        </Text>
-        <Text style={styles.title}>EdTech IA Móvil</Text>
-        <Text style={styles.subtitle}>
-          Acompañamiento Educativo 1° a 6° Básico (SQLite + Sync SHA-256)
-        </Text>
+    <KeyboardAvoidingView
+      style={styles.flex}
+      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+    >
+      <ScrollView
+        contentContainerStyle={styles.container}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.card}>
+          <Text style={styles.badge}>
+            {USE_MOCK ? 'MODO SIMULADO (MOCK)' : 'FASTAPI REAL'} • OFFLINE-FIRST
+          </Text>
+          <Text style={styles.title}>EdTech IA Móvil</Text>
+          <Text style={styles.subtitle}>
+            Acompañamiento Educativo 1° a 6° Básico (SQLite + Sync SHA-256)
+          </Text>
 
-        {error ? (
-          <View style={styles.errorBox}>
-            <Text style={styles.errorText}>{error}</Text>
-          </View>
-        ) : null}
+          {error ? (
+            <View style={styles.errorBox}>
+              <Text style={styles.errorText}>{error}</Text>
+            </View>
+          ) : null}
 
-        <Text style={styles.label}>Correo electrónico</Text>
-        <TextInput
-          style={styles.input}
-          value={email}
-          onChangeText={setEmail}
-          autoCapitalize="none"
-          keyboardType="email-address"
-          placeholder="estudiante@colegio.cl"
-        />
+          <Text style={styles.label}>Correo electrónico</Text>
+          <TextInput
+            style={styles.input}
+            value={email}
+            onChangeText={setEmail}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="email-address"
+            placeholder="estudiante@colegio.cl"
+            editable={!cargando}
+          />
 
-        <Text style={styles.label}>Contraseña</Text>
-        <TextInput
-          style={styles.input}
-          value={password}
-          onChangeText={setPassword}
-          secureTextEntry
-          placeholder="******"
-        />
+          <Text style={styles.label}>Contraseña</Text>
+          <TextInput
+            style={styles.input}
+            value={password}
+            onChangeText={setPassword}
+            secureTextEntry
+            placeholder="******"
+            editable={!cargando}
+          />
 
-        <TouchableOpacity
-          style={styles.primaryBtn}
-          disabled={cargando}
-          onPress={() => autenticar(email, password)}
-        >
-          {cargando ? (
-            <ActivityIndicator color="#fff" />
-          ) : (
-            <Text style={styles.primaryBtnText}>Iniciar Sesión (Guardar en SQLite)</Text>
-          )}
-        </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.primaryBtn, cargando && styles.btnDisabled]}
+            disabled={cargando}
+            onPress={() => autenticar(email, password)}
+          >
+            {cargando ? (
+              <ActivityIndicator color="#fff" />
+            ) : (
+              <Text style={styles.primaryBtnText}>Iniciar Sesión (Guardar en SQLite)</Text>
+            )}
+          </TouchableOpacity>
 
-        {USE_MOCK ? (
-          <View style={styles.quickBox}>
-            <Text style={styles.quickTitle}>ACCESOS RÁPIDOS DE PRUEBA QA</Text>
-            <TouchableOpacity
-              style={[styles.quickBtn, { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' }]}
-              onPress={() => autenticar('estudiante@colegio.cl', 'password123')}
-            >
-              <Text style={[styles.quickBtnText, { color: '#3730A3' }]}>
-                Entrar como ESTUDIANTE (Alias: Pudú Explorador)
-              </Text>
-            </TouchableOpacity>
+          {USE_MOCK ? (
+            <View style={styles.quickBox}>
+              <Text style={styles.quickTitle}>ACCESOS RÁPIDOS DE PRUEBA QA</Text>
+              <TouchableOpacity
+                style={[
+                  styles.quickBtn,
+                  { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' },
+                  cargando && styles.btnDisabled,
+                ]}
+                disabled={cargando}
+                onPress={() => usarAccesoRapido('estudiante@colegio.cl', 'password123')}
+              >
+                <Text style={[styles.quickBtnText, { color: '#3730A3' }]}>
+                  Entrar como ESTUDIANTE (Alias: Pudú Explorador)
+                </Text>
+              </TouchableOpacity>
 
-            <TouchableOpacity
-              style={[styles.quickBtn, { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' }]}
-              onPress={() => autenticar('apoderado@colegio.cl', 'password123')}
-            >
-              <Text style={[styles.quickBtnText, { color: '#065F46' }]}>
-                Entrar como APODERADO (Modo Ayúdame a Ayudar)
-              </Text>
-            </TouchableOpacity>
-          </View>
-        ) : null}
-      </View>
-    </View>
+              <TouchableOpacity
+                style={[
+                  styles.quickBtn,
+                  { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
+                  cargando && styles.btnDisabled,
+                ]}
+                disabled={cargando}
+                onPress={() => usarAccesoRapido('apoderado@colegio.cl', 'password123')}
+              >
+                <Text style={[styles.quickBtnText, { color: '#065F46' }]}>
+                  Entrar como APODERADO (Modo Ayúdame a Ayudar)
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+        </View>
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
+  flex: {
     flex: 1,
+    backgroundColor: '#F1F5F9',
+  },
+  container: {
+    flexGrow: 1,
     backgroundColor: '#F1F5F9',
     justifyContent: 'center',
     padding: 20,
@@ -152,6 +187,7 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     alignItems: 'center',
   },
+  btnDisabled: { opacity: 0.6 },
   primaryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   errorBox: {
     backgroundColor: '#FEF2F2',

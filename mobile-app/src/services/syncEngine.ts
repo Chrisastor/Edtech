@@ -4,56 +4,131 @@ import {
   marcarConsultaSincronizada,
   obtenerConsultasPendientes,
   obtenerDocumentosLocales,
+  reencolarConsultasError,
   upsertDocumentoLocal,
 } from '../db/sqlite';
-import { DocumentoRemoto, SyncResumen } from '../types/mobile';
-import { API_URL, mobileApi, USE_MOCK } from './api';
+import { DocumentoLocal, DocumentoRemoto, SyncResumen } from '../types/mobile';
+import { obtenerUrlDescargaDocumento, mobileApi, USE_MOCK } from './api';
+
+async function archivoFisicoExiste(localUri?: string | null): Promise<boolean> {
+  if (!localUri || typeof localUri !== 'string') {
+    return false;
+  }
+
+  if (localUri.startsWith('sqlite-cache://')) {
+    return false;
+  }
+
+  const fsAny = FileSystem as any;
+
+  try {
+    if (fsAny.File) {
+      const archivo = new fsAny.File(localUri);
+      if (typeof archivo?.exists === 'boolean') {
+        return archivo.exists;
+      }
+    }
+  } catch {
+    // Continuar con verificación por getInfoAsync si aplica
+  }
+
+  try {
+    if (typeof fsAny.getInfoAsync === 'function') {
+      const info = await fsAny.getInfoAsync(localUri);
+      return Boolean(info?.exists);
+    }
+  } catch {
+    return false;
+  }
+
+  return false;
+}
 
 async function guardarArchivoFisico(
   doc: DocumentoRemoto,
   token: string
-): Promise<string> {
-  const nombreSeguro = `${doc.documento_id}_${doc.nombre_archivo.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
-  const contenidoOffline = `GUIA: ${doc.titulo_guia}\nOA: ${doc.objetivo_oa}\nSHA256: ${doc.hash_sha256}\n\n${doc.resumen_offline || ''}`;
-  const urlDescarga = !USE_MOCK ? `${API_URL}/documentos/${doc.documento_id}/descargar` : undefined;
+): Promise<{ uri: string; esRespaldoCache: boolean }> {
+  const nombreLimpio = (doc.nombre_archivo || `${doc.documento_id}.pdf`).replace(
+    /[^a-zA-Z0-9._-]/g,
+    '_'
+  );
+  const nombreSeguro = `${doc.documento_id}_${nombreLimpio}`;
+  const contenidoOffline =
+    `GUIA: ${doc.titulo_guia}\n` +
+    `OA: ${doc.objetivo_oa}\n` +
+    `SHA256: ${doc.hash_sha256}\n\n` +
+    `${doc.resumen_offline || ''}`;
+  const urlDescarga = !USE_MOCK ? obtenerUrlDescargaDocumento(doc.documento_id) : undefined;
   const fsAny = FileSystem as any;
 
-  try {
-    // Soporte Expo SDK 54+ (Paths / File)
-    if (fsAny.Paths?.document && fsAny.File) {
-      const destino = new fsAny.File(fsAny.Paths.document, nombreSeguro);
-      if (destino.exists) {
+  // 1. Soporte Expo SDK 54+ (Paths / File)
+  if (fsAny.Paths?.document && fsAny.File) {
+    const destino = new fsAny.File(fsAny.Paths.document, nombreSeguro);
+    try {
+      if (destino.exists && typeof destino.delete === 'function') {
         destino.delete();
       }
-      if (urlDescarga && fsAny.File.downloadFileAsync) {
-        const res = await fsAny.File.downloadFileAsync(urlDescarga, destino, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        return res?.uri || destino.uri;
-      }
-      destino.write(contenidoOffline);
-      return destino.uri;
+    } catch {
+      // Ignorar si no existía previamente
     }
 
-    // Soporte Expo SDK 51-53 (documentDirectory)
-    if (fsAny.documentDirectory) {
-      const ruta = `${fsAny.documentDirectory}${nombreSeguro}`;
-      if (urlDescarga && fsAny.downloadAsync) {
-        const res = await fsAny.downloadAsync(urlDescarga, ruta, {
-          headers: { Authorization: `Bearer ${token}` },
-        });
-        return res.uri;
+    if (urlDescarga && typeof fsAny.File.downloadFileAsync === 'function') {
+      const res = await fsAny.File.downloadFileAsync(urlDescarga, destino, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const statusCode = res?.statusCode ?? res?.status ?? 200;
+      if (statusCode < 200 || statusCode >= 300) {
+        throw new Error(`Descarga de guía falló (HTTP ${statusCode})`);
       }
-      if (fsAny.writeAsStringAsync) {
-        await fsAny.writeAsStringAsync(ruta, contenidoOffline);
-        return ruta;
+      const uriFinal = res?.uri || destino.uri;
+      if (!uriFinal || !(await archivoFisicoExiste(uriFinal))) {
+        throw new Error('El archivo descargado no se encontró en el dispositivo.');
       }
+      return { uri: uriFinal, esRespaldoCache: false };
     }
-  } catch (err) {
-    console.warn('No se pudo escribir en almacenamiento físico, usando caché lógica:', err);
+
+    if (!USE_MOCK) {
+      throw new Error('La API de descarga de archivos no está disponible en este dispositivo.');
+    }
+
+    destino.write(contenidoOffline);
+    return { uri: destino.uri, esRespaldoCache: true };
   }
 
-  return `sqlite-cache://${nombreSeguro}`;
+  // 2. Soporte Expo SDK 51-53 (documentDirectory)
+  if (fsAny.documentDirectory) {
+    const ruta = `${fsAny.documentDirectory}${nombreSeguro}`;
+
+    if (urlDescarga && typeof fsAny.downloadAsync === 'function') {
+      const res = await fsAny.downloadAsync(urlDescarga, ruta, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const status = res?.status ?? 200;
+      if (status < 200 || status >= 300) {
+        throw new Error(`Descarga de guía falló (HTTP ${status})`);
+      }
+      const uriFinal = res?.uri || ruta;
+      if (!(await archivoFisicoExiste(uriFinal))) {
+        throw new Error('El archivo descargado no se guardó correctamente.');
+      }
+      return { uri: uriFinal, esRespaldoCache: false };
+    }
+
+    if (!USE_MOCK) {
+      throw new Error('No se encontró método de descarga en expo-file-system.');
+    }
+
+    if (typeof fsAny.writeAsStringAsync === 'function') {
+      await fsAny.writeAsStringAsync(ruta, contenidoOffline);
+      return { uri: ruta, esRespaldoCache: true };
+    }
+  }
+
+  if (!USE_MOCK) {
+    throw new Error('No hay directorio de almacenamiento disponible en el dispositivo.');
+  }
+
+  return { uri: `sqlite-cache://${nombreSeguro}`, esRespaldoCache: true };
 }
 
 export async function ejecutarSincronizacionCompleta(token: string): Promise<SyncResumen> {
@@ -62,24 +137,32 @@ export async function ejecutarSincronizacionCompleta(token: string): Promise<Syn
   let consultasSincronizadas = 0;
   let errores = 0;
 
-  // 1. Sincronización diferencial de Guías PDF mediante hash_sha256
-  const locales = await obtenerDocumentosLocales();
-  const mapaHashLocal = new Map(locales.map((d) => [d.documento_id, d.hash_sha256]));
+  // 1. Sincronización diferencial de Guías PDF mediante hash_sha256 + existencia física
+  const locales = (await obtenerDocumentosLocales()) as DocumentoLocal[];
+  const mapaLocalPorId = new Map<string, DocumentoLocal>(
+    locales.map((d) => [d.documento_id, d])
+  );
   const remotos = await mobileApi.listarDocumentosRemotos(token);
 
   for (const docRemoto of remotos) {
-    const hashLocal = mapaHashLocal.get(docRemoto.documento_id);
-    if (hashLocal && hashLocal === docRemoto.hash_sha256) {
-      // El archivo no cambió: se omite descarga para ahorrar datos en red 3G (< 500 KB)
+    const docLocal = mapaLocalPorId.get(docRemoto.documento_id);
+    const hashCoincide = Boolean(
+      docLocal?.hash_sha256 && docLocal.hash_sha256 === docRemoto.hash_sha256
+    );
+    const tieneArchivoValido = hashCoincide
+      ? await archivoFisicoExiste(docLocal?.local_uri)
+      : false;
+
+    if (hashCoincide && tieneArchivoValido && docLocal?.local_uri) {
       omitidosPorHash += 1;
       continue;
     }
 
     try {
-      const localUri = await guardarArchivoFisico(docRemoto, token);
+      const guardado = await guardarArchivoFisico(docRemoto, token);
       await upsertDocumentoLocal({
         ...docRemoto,
-        local_uri: localUri,
+        local_uri: guardado.uri,
         estado_sync: 'SINCRONIZADO',
         actualizado_en: new Date().toISOString(),
       });
@@ -89,7 +172,11 @@ export async function ejecutarSincronizacionCompleta(token: string): Promise<Syn
     }
   }
 
-  // 2. Envío de cola_consultas_offline pendientes
+  // 2. Reencolar consultas en 'ERROR' y enviar cola_consultas_offline pendientes
+  if (typeof reencolarConsultasError === 'function') {
+    await reencolarConsultasError();
+  }
+
   const pendientes = await obtenerConsultasPendientes();
   for (const item of pendientes) {
     try {
@@ -112,6 +199,10 @@ export async function ejecutarSincronizacionCompleta(token: string): Promise<Syn
     omitidosPorHash,
     consultasSincronizadas,
     errores,
-    detalle: `Guías descargadas: ${descargados} | Omitidas por SHA-256 idéntico: ${omitidosPorHash} | Consultas offline sincronizadas: ${consultasSincronizadas}`,
+    detalle:
+      `Guías descargadas: ${descargados} | ` +
+      `Omitidas por SHA-256 idéntico: ${omitidosPorHash} | ` +
+      `Consultas offline sincronizadas: ${consultasSincronizadas}` +
+      (errores > 0 ? ` | Errores: ${errores}` : ''),
   };
 }

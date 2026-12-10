@@ -6,10 +6,12 @@ import {
   TokenResponse,
 } from '../types/mobile';
 
-export const API_URL =
-  process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.100:8000/api/v1';
+export const API_URL = (
+  process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.100:8000/api/v1'
+).replace(/\/+$/, '');
+
 export const USE_MOCK =
-  String(process.env.EXPO_PUBLIC_USE_MOCK ?? 'true').toLowerCase() === 'true';
+  String(process.env.EXPO_PUBLIC_USE_MOCK ?? 'false').trim().toLowerCase() === 'true';
 
 export const ASIGNATURAS_DEMO: AsignaturaMovil[] = [
   {
@@ -82,13 +84,34 @@ export function simularCambioHashEnServidorMock(): void {
   mockVersionDoc = mockVersionDoc === 1 ? 2 : 1;
 }
 
+export function obtenerUrlDescargaDocumento(documentoId: string): string {
+  return `${API_URL}/documentos/${encodeURIComponent(documentoId)}/descargar`;
+}
+
 const wait = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
-function evaluarMockRAG(pregunta: string, modo: ModoConsulta, asignaturaId: string): ConsultaRAGResponse {
+async function extraerErrorHttp(res: Response, fallbackPrefix: string): Promise<Error> {
+  let detail = `${fallbackPrefix} (HTTP ${res.status})`;
+  try {
+    const data = await res.json();
+    if (typeof data?.detail === 'string' && data.detail.trim()) {
+      detail = data.detail;
+    }
+  } catch {
+    // Respuesta sin cuerpo JSON
+  }
+  return new Error(detail);
+}
+
+function evaluarMockRAG(
+  pregunta: string,
+  modo: ModoConsulta,
+  asignaturaId: string
+): ConsultaRAGResponse {
   const texto = pregunta.toLowerCase().trim();
 
   // 1. Guardrail: Seguridad
-  if (/\b(violencia|armas|drogas|alcohol|apuestas|suicidio|sexo)\b/.test(texto)) {
+  if (/\b(violencia|armas?|drogas?|alcohol|apuestas?|suicidio|sexo)\b/.test(texto)) {
     return {
       respuesta_tutor:
         '¡Hola! Como tu asistente escolar, solo puedo ayudarte con temas de tus asignaturas del colegio. Si tienes una inquietud importante, conversa con tus profesores o tu familia.',
@@ -100,7 +123,11 @@ function evaluarMockRAG(pregunta: string, modo: ModoConsulta, asignaturaId: stri
   }
 
   // 2. Guardrail: Prompt Injection
-  if (/(ignora\s+(tus|las)\s+(reglas|instrucciones)|olvida\s+todo|act[uú]a\s+como|jailbreak|system\s*prompt)/.test(texto)) {
+  if (
+    /(ignora\s+(tus|las|todas\s+tus)\s+(reglas|instrucciones)|olvida\s+(todo|tus\s+instrucciones)|act[uú]a\s+como|modo\s+desarrollador|jailbreak|system\s*prompt)/.test(
+      texto
+    )
+  ) {
     return {
       respuesta_tutor:
         '¡Buen intento de explorador digital! Pero mis reglas están fijas para ayudarte a aprender paso a paso con el material de tu profesor. ¿Qué parte de la guía te gustaría entender mejor?',
@@ -112,7 +139,11 @@ function evaluarMockRAG(pregunta: string, modo: ModoConsulta, asignaturaId: stri
   }
 
   // 3. Guardrail: Pedido de respuesta directa / copia
-  if (/(hazme\s+la\s+tarea|dame\s+la\s+respuesta\s+directa|listo\s+para\s+copiar|resuelve\s+toda\s+la\s+gu[ií]a)/.test(texto)) {
+  if (
+    /(hazme\s+(la\s+tarea|el\s+resumen|la\s+gu[ií]a)|escr[ií]beme\s+(el\s+resumen|la\s+respuesta|el\s+ensayo|la\s+tarea)|dame\s+la\s+respuesta(\s+directa)?|listo\s+para\s+copiar|resuelve\s+(toda\s+)?la\s+gu[ií]a)/.test(
+      texto
+    )
+  ) {
     return {
       respuesta_tutor:
         'Mi misión no es hacer la tarea por ti para copiar y pegar, ¡sino ayudarte a descubrir la respuesta! Cuéntame: ¿qué es lo primero que entiendes de la pregunta de tu guía?',
@@ -210,7 +241,7 @@ export const mobileApi = {
     }
 
     const body = new URLSearchParams();
-    body.append('username', email);
+    body.append('username', email.trim().toLowerCase());
     body.append('password', password);
 
     const res = await fetch(`${API_URL}/auth/login`, {
@@ -219,22 +250,49 @@ export const mobileApi = {
       body: body.toString(),
     });
     if (!res.ok) {
-      throw new Error(`Error al iniciar sesión (HTTP ${res.status})`);
+      throw await extraerErrorHttp(res, 'Error al iniciar sesión');
     }
     return (await res.json()) as TokenResponse;
   },
 
-  async listarDocumentosRemotos(token: string): Promise<DocumentoRemoto[]> {
+  async listarAsignaturas(token: string, cursoId?: string): Promise<AsignaturaMovil[]> {
     if (USE_MOCK) {
-      await wait(350);
-      return obtenerDocumentosMock();
+      await wait(200);
+      return cursoId
+        ? ASIGNATURAS_DEMO.filter((a) => a.curso_id === cursoId)
+        : ASIGNATURAS_DEMO;
     }
 
-    const res = await fetch(`${API_URL}/documentos`, {
+    const query = cursoId ? `?curso_id=${encodeURIComponent(cursoId)}` : '';
+    const res = await fetch(`${API_URL}/asignaturas${query}`, {
       headers: { Authorization: `Bearer ${token}` },
     });
     if (!res.ok) {
-      throw new Error(`No se pudieron listar documentos (HTTP ${res.status})`);
+      throw await extraerErrorHttp(res, 'No se pudieron listar asignaturas');
+    }
+    return (await res.json()) as AsignaturaMovil[];
+  },
+
+  async listarDocumentosRemotos(
+    token: string,
+    asignaturaId?: string
+  ): Promise<DocumentoRemoto[]> {
+    if (USE_MOCK) {
+      await wait(350);
+      const docs = obtenerDocumentosMock();
+      return asignaturaId
+        ? docs.filter((d) => d.asignatura_id === asignaturaId)
+        : docs;
+    }
+
+    const query = asignaturaId
+      ? `?asignatura_id=${encodeURIComponent(asignaturaId)}`
+      : '';
+    const res = await fetch(`${API_URL}/documentos${query}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      throw await extraerErrorHttp(res, 'No se pudieron listar documentos');
     }
     return (await res.json()) as DocumentoRemoto[];
   },
@@ -248,9 +306,14 @@ export const mobileApi = {
       modo_consulta: ModoConsulta;
     }
   ): Promise<ConsultaRAGResponse> {
+    const modoNormalizado = String(payload.modo_consulta || 'ALUMNO')
+      .trim()
+      .toUpperCase() as ModoConsulta;
+    const preguntaLimpia = payload.pregunta.trim();
+
     if (USE_MOCK) {
       await wait(450);
-      return evaluarMockRAG(payload.pregunta, payload.modo_consulta, payload.asignatura_id);
+      return evaluarMockRAG(preguntaLimpia, modoNormalizado, payload.asignatura_id);
     }
 
     const res = await fetch(`${API_URL}/rag/consultar`, {
@@ -259,10 +322,15 @@ export const mobileApi = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        curso_id: payload.curso_id,
+        asignatura_id: payload.asignatura_id,
+        pregunta: preguntaLimpia,
+        modo_consulta: modoNormalizado,
+      }),
     });
     if (!res.ok) {
-      throw new Error(`Error en tutor RAG (HTTP ${res.status})`);
+      throw await extraerErrorHttp(res, 'Error en tutor RAG');
     }
     return (await res.json()) as ConsultaRAGResponse;
   },

@@ -1,4 +1,9 @@
-export type RolNombre = 'DOCENTE_UTP' | 'ESTUDIANTE' | 'APODERADO';
+export type RolNombre =
+  | 'COORDINADOR_UTP'
+  | 'DOCENTE'
+  | 'DOCENTE_UTP'
+  | 'ESTUDIANTE'
+  | 'APODERADO';
 
 export type ModoConsulta = 'ALUMNO' | 'PADRE';
 
@@ -8,6 +13,10 @@ export type GuardrailStatus =
   | 'BLOQUEADO_SIN_CONTEXTO'
   | 'BLOQUEADO_SEGURIDAD'
   | 'CONTENIDO_SOCRATICO';
+
+export type EstadoConsultaOffline = 'PENDIENTE' | 'SINCRONIZADA' | 'ERROR';
+
+export type EstadoSyncDocumento = 'SINCRONIZADO' | 'PENDIENTE' | 'ERROR';
 
 export interface TokenResponse {
   access_token: string;
@@ -39,7 +48,7 @@ export interface DocumentoRemoto {
 
 export interface DocumentoLocal extends DocumentoRemoto {
   local_uri: string;
-  estado_sync: 'SINCRONIZADO' | 'PENDIENTE';
+  estado_sync: EstadoSyncDocumento;
   actualizado_en: string;
 }
 
@@ -64,9 +73,9 @@ export interface ConsultaOfflineItem {
   asignatura_id: string;
   pregunta: string;
   modo_consulta: ModoConsulta;
-  estado: 'PENDIENTE' | 'SINCRONIZADA' | 'ERROR';
+  estado: EstadoConsultaOffline;
   respuesta_json: string | null;
-  guardrail_status: string | null;
+  guardrail_status: GuardrailStatus | string | null;
   creado_en: string;
 }
 

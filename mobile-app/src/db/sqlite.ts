@@ -7,11 +7,12 @@ import {
   TokenResponse,
 } from '../types/mobile';
 
+const DB_NAME = 'edtech_offline_v1.db';
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 async function getDb(): Promise<SQLite.SQLiteDatabase> {
   if (!dbPromise) {
-    dbPromise = SQLite.openDatabaseAsync('edtech_offline_v1.db');
+    dbPromise = SQLite.openDatabaseAsync(DB_NAME);
   }
   return dbPromise;
 }
@@ -84,7 +85,10 @@ export async function obtenerSesionLocal(): Promise<TokenResponse | null> {
     `SELECT access_token, token_type, rol_activo, usuario_id, nombre_visible, alias_infantil
      FROM sesion_jwt_local WHERE id = 1`
   );
-  return row ?? null;
+  if (!row || !row.access_token) {
+    return null;
+  }
+  return row;
 }
 
 export async function borrarSesionLocal(): Promise<void> {
@@ -95,10 +99,14 @@ export async function borrarSesionLocal(): Promise<void> {
 // --- 2. CACHÉ DE GUÍAS (cache_documentos_locales) ---
 export async function obtenerDocumentosLocales(): Promise<DocumentoLocal[]> {
   const db = await getDb();
-  const rows = await db.getAllAsync<Omit<DocumentoLocal, 'activo_rag'> & { activo_rag: number }>(
-    `SELECT * FROM cache_documentos_locales ORDER BY actualizado_en DESC`
-  );
-  return rows.map((r) => ({ ...r, activo_rag: Boolean(r.activo_rag) }));
+  const rows = await db.getAllAsync<
+    Omit<DocumentoLocal, 'activo_rag'> & { activo_rag: number }
+  >(`SELECT * FROM cache_documentos_locales ORDER BY actualizado_en DESC`);
+
+  return rows.map((r) => ({
+    ...r,
+    activo_rag: Boolean(r.activo_rag),
+  }));
 }
 
 export async function upsertDocumentoLocal(doc: DocumentoLocal): Promise<void> {
@@ -114,7 +122,7 @@ export async function upsertDocumentoLocal(doc: DocumentoLocal): Promise<void> {
       doc.titulo_guia,
       doc.objetivo_oa,
       doc.nombre_archivo,
-      doc.peso_bytes,
+      Number(doc.peso_bytes) || 0,
       doc.hash_sha256,
       doc.activo_rag ? 1 : 0,
       doc.resumen_offline ?? '',
@@ -131,7 +139,9 @@ export async function limpiarCacheDocumentos(): Promise<void> {
 }
 
 // --- 3. COLA DE CONSULTAS SIN CONEXIÓN (cola_consultas_offline) ---
-export async function obtenerColaConsultas(modo?: ModoConsulta): Promise<ConsultaOfflineItem[]> {
+export async function obtenerColaConsultas(
+  modo?: ModoConsulta
+): Promise<ConsultaOfflineItem[]> {
   const db = await getDb();
   if (modo) {
     return db.getAllAsync<ConsultaOfflineItem>(
@@ -149,6 +159,21 @@ export async function obtenerConsultasPendientes(): Promise<ConsultaOfflineItem[
   return db.getAllAsync<ConsultaOfflineItem>(
     `SELECT * FROM cola_consultas_offline WHERE estado = 'PENDIENTE' ORDER BY id_local ASC`
   );
+}
+
+export async function reencolarConsultasError(): Promise<number> {
+  const db = await getDb();
+  const res = await db.runAsync(
+    `UPDATE cola_consultas_offline
+     SET estado = 'PENDIENTE'
+     WHERE estado = 'ERROR'`
+  );
+  return res.changes ?? 0;
+}
+
+export async function limpiarColaConsultas(): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM cola_consultas_offline');
 }
 
 export async function encolarConsultaOffline(params: {
@@ -170,7 +195,7 @@ export async function encolarConsultaOffline(params: {
       new Date().toISOString(),
     ]
   );
-  return res.lastInsertRowId;
+  return Number(res.lastInsertRowId);
 }
 
 export async function marcarConsultaSincronizada(
@@ -182,7 +207,11 @@ export async function marcarConsultaSincronizada(
     `UPDATE cola_consultas_offline
      SET estado = 'SINCRONIZADA', respuesta_json = ?, guardrail_status = ?
      WHERE id_local = ?`,
-    [JSON.stringify(respuesta), respuesta.guardrail_status, idLocal]
+    [
+      JSON.stringify(respuesta),
+      respuesta?.guardrail_status ?? null,
+      idLocal,
+    ]
   );
 }
 
