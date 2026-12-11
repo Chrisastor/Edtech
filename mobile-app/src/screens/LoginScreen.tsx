@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,17 +14,30 @@ import { mobileApi, USE_MOCK } from '../services/api';
 import { TokenResponse } from '../types/mobile';
 
 interface Props {
+  initialEmail?: string;
   onLoginSuccess: (sesion: TokenResponse) => Promise<void>;
+  onVolverHome?: () => void;
 }
 
-export default function LoginScreen({ onLoginSuccess }: Props) {
-  const [email, setEmail] = useState('estudiante@colegio.cl');
+export default function LoginScreen({
+  initialEmail,
+  onLoginSuccess,
+  onVolverHome,
+}: Props) {
+  const [email, setEmail] = useState(initialEmail || 'estudiante@colegio.cl');
   const [password, setPassword] = useState('password123');
   const [cargando, setCargando] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (initialEmail) {
+      setEmail(initialEmail);
+    }
+  }, [initialEmail]);
+
   const autenticar = async (correo: string, clave: string) => {
-    if (cargando) return;
+    setEmail(correo);
+    setPassword(clave);
     setError(null);
     setCargando(true);
     try {
@@ -37,25 +50,30 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
     }
   };
 
-  const usarAccesoRapido = async (correoDemo: string, claveDemo: string) => {
-    setEmail(correoDemo);
-    setPassword(claveDemo);
-    await autenticar(correoDemo, claveDemo);
-  };
-
   return (
     <KeyboardAvoidingView
-      style={styles.flex}
+      style={styles.container}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       <ScrollView
-        contentContainerStyle={styles.container}
+        contentContainerStyle={styles.scrollCenter}
         keyboardShouldPersistTaps="handled"
       >
         <View style={styles.card}>
-          <Text style={styles.badge}>
-            {USE_MOCK ? 'MODO SIMULADO (MOCK)' : 'FASTAPI REAL'} • OFFLINE-FIRST
-          </Text>
+          <View style={styles.topActions}>
+            {onVolverHome ? (
+              <TouchableOpacity onPress={onVolverHome} style={styles.backBtn}>
+                <Text style={styles.backBtnText}>← Volver al inicio</Text>
+              </TouchableOpacity>
+            ) : (
+              <View />
+            )}
+
+            <Text style={styles.badge}>
+              {USE_MOCK ? 'MODO MOCK' : 'FASTAPI REAL'} • OFFLINE-FIRST
+            </Text>
+          </View>
+
           <Text style={styles.title}>EdTech IA Móvil</Text>
           <Text style={styles.subtitle}>
             Acompañamiento Educativo 1° a 6° Básico (SQLite + Sync SHA-256)
@@ -73,10 +91,8 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
             value={email}
             onChangeText={setEmail}
             autoCapitalize="none"
-            autoCorrect={false}
             keyboardType="email-address"
             placeholder="estudiante@colegio.cl"
-            editable={!cargando}
           />
 
           <Text style={styles.label}>Contraseña</Text>
@@ -86,18 +102,19 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
             onChangeText={setPassword}
             secureTextEntry
             placeholder="******"
-            editable={!cargando}
           />
 
           <TouchableOpacity
-            style={[styles.primaryBtn, cargando && styles.btnDisabled]}
+            style={styles.primaryBtn}
             disabled={cargando}
             onPress={() => autenticar(email, password)}
           >
             {cargando ? (
               <ActivityIndicator color="#fff" />
             ) : (
-              <Text style={styles.primaryBtnText}>Iniciar Sesión (Guardar en SQLite)</Text>
+              <Text style={styles.primaryBtnText}>
+                Iniciar Sesión (Guardar en SQLite)
+              </Text>
             )}
           </TouchableOpacity>
 
@@ -108,10 +125,8 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
                 style={[
                   styles.quickBtn,
                   { backgroundColor: '#EEF2FF', borderColor: '#C7D2FE' },
-                  cargando && styles.btnDisabled,
                 ]}
-                disabled={cargando}
-                onPress={() => usarAccesoRapido('estudiante@colegio.cl', 'password123')}
+                onPress={() => autenticar('estudiante@colegio.cl', 'password123')}
               >
                 <Text style={[styles.quickBtnText, { color: '#3730A3' }]}>
                   Entrar como ESTUDIANTE (Alias: Pudú Explorador)
@@ -122,10 +137,8 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
                 style={[
                   styles.quickBtn,
                   { backgroundColor: '#ECFDF5', borderColor: '#A7F3D0' },
-                  cargando && styles.btnDisabled,
                 ]}
-                disabled={cargando}
-                onPress={() => usarAccesoRapido('apoderado@colegio.cl', 'password123')}
+                onPress={() => autenticar('apoderado@colegio.cl', 'password123')}
               >
                 <Text style={[styles.quickBtnText, { color: '#065F46' }]}>
                   Entrar como APODERADO (Modo Ayúdame a Ayudar)
@@ -140,77 +153,118 @@ export default function LoginScreen({ onLoginSuccess }: Props) {
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-    backgroundColor: '#F1F5F9',
-  },
   container: {
+    flex: 1,
+    backgroundColor: '#0F172A',
+  },
+  scrollCenter: {
     flexGrow: 1,
-    backgroundColor: '#F1F5F9',
     justifyContent: 'center',
-    padding: 20,
+    padding: 18,
   },
   card: {
     backgroundColor: '#FFFFFF',
-    borderRadius: 18,
-    padding: 22,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderRadius: 20,
+    padding: 20,
+  },
+  topActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 10,
+    gap: 8,
+  },
+  backBtn: {
+    paddingVertical: 4,
+  },
+  backBtnText: {
+    color: '#4F46E5',
+    fontSize: 12,
+    fontWeight: '700',
   },
   badge: {
-    alignSelf: 'flex-start',
-    backgroundColor: '#FEF3C7',
-    color: '#92400E',
-    fontSize: 11,
-    fontWeight: '700',
-    paddingHorizontal: 10,
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#4338CA',
+    backgroundColor: '#EEF2FF',
+    paddingHorizontal: 8,
     paddingVertical: 4,
-    borderRadius: 99,
-    marginBottom: 10,
+    borderRadius: 999,
   },
-  title: { fontSize: 22, fontWeight: '800', color: '#0F172A' },
-  subtitle: { fontSize: 12, color: '#64748B', marginTop: 4, marginBottom: 18 },
-  label: { fontSize: 12, fontWeight: '700', color: '#334155', marginBottom: 5 },
-  input: {
-    borderWidth: 1,
-    borderColor: '#CBD5E1',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    fontSize: 14,
+  title: {
+    fontSize: 22,
+    fontWeight: '900',
+    color: '#0F172A',
+  },
+  subtitle: {
+    fontSize: 12.5,
+    color: '#64748B',
+    marginTop: 4,
     marginBottom: 14,
-    backgroundColor: '#FFFFFF',
   },
-  primaryBtn: {
-    backgroundColor: '#4F46E5',
-    paddingVertical: 13,
-    borderRadius: 10,
-    alignItems: 'center',
-  },
-  btnDisabled: { opacity: 0.6 },
-  primaryBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   errorBox: {
     backgroundColor: '#FEF2F2',
     borderWidth: 1,
     borderColor: '#FECACA',
-    padding: 10,
     borderRadius: 10,
+    padding: 10,
     marginBottom: 12,
   },
-  errorText: { color: '#B91C1C', fontSize: 12 },
+  errorText: {
+    color: '#991B1B',
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  label: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#334155',
+    marginBottom: 6,
+    marginTop: 8,
+  },
+  input: {
+    borderWidth: 1,
+    borderColor: '#CBD5E1',
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: 14,
+    color: '#0F172A',
+    backgroundColor: '#F8FAFC',
+  },
+  primaryBtn: {
+    backgroundColor: '#4F46E5',
+    borderRadius: 12,
+    paddingVertical: 13,
+    alignItems: 'center',
+    marginTop: 16,
+  },
+  primaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 14,
+    fontWeight: '800',
+  },
   quickBox: {
     marginTop: 18,
-    paddingTop: 16,
+    paddingTop: 14,
     borderTopWidth: 1,
     borderTopColor: '#E2E8F0',
     gap: 8,
   },
-  quickTitle: { fontSize: 11, fontWeight: '700', color: '#64748B', marginBottom: 4 },
+  quickTitle: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#64748B',
+    letterSpacing: 0.5,
+  },
   quickBtn: {
+    borderWidth: 1,
+    borderRadius: 10,
     paddingVertical: 10,
     paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
   },
-  quickBtnText: { fontSize: 12, fontWeight: '700', textAlign: 'center' },
+  quickBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
 });

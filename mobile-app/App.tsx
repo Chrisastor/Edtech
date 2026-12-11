@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   StyleSheet,
   Switch,
   Text,
@@ -13,11 +14,13 @@ import {
   borrarSesionLocal,
   guardarSesionLocal,
   initDatabase,
+  limpiarCacheAsignaturas,
   obtenerColaConsultas,
   obtenerDocumentosLocales,
   obtenerSesionLocal,
 } from './src/db/sqlite';
 import { ejecutarSincronizacionCompleta } from './src/services/syncEngine';
+import HomeScreen from './src/screens/HomeScreen';
 import LoginScreen from './src/screens/LoginScreen';
 import GuidesScreen from './src/screens/GuidesScreen';
 import TutorScreen from './src/screens/TutorScreen';
@@ -32,6 +35,10 @@ function MainApp() {
   const insets = useSafeAreaInsets();
   const [listo, setListo] = useState(false);
   const [sesion, setSesion] = useState<TokenResponse | null>(null);
+  const [mostrarLogin, setMostrarLogin] = useState(false);
+  const [correoInicialLogin, setCorreoInicialLogin] = useState<string | undefined>(
+    undefined
+  );
   const [tab, setTab] = useState<'guias' | 'tutor'>('guias');
   const [redRealOnline, setRedRealOnline] = useState(true);
   const [forzarOfflineQA, setForzarOfflineQA] = useState(false);
@@ -72,7 +79,9 @@ function MainApp() {
     })();
 
     const unsub = NetInfo.addEventListener((state) => {
-      const conectado = Boolean(state.isConnected && state.isInternetReachable !== false);
+      const conectado = Boolean(
+        state.isConnected && state.isInternetReachable !== false
+      );
       setRedRealOnline(conectado);
     });
     return () => {
@@ -98,7 +107,7 @@ function MainApp() {
   // Sincronización automática al recuperar señal con consultas pendientes
   useEffect(() => {
     if (isOnline && sesion && pendientesCount > 0 && !syncLockRef.current) {
-      sincronizarAhora();
+      void sincronizarAhora();
     }
   }, [isOnline, sesion, pendientesCount, sincronizarAhora]);
 
@@ -106,17 +115,39 @@ function MainApp() {
     setConsultas([]);
     setUltimoResumen(null);
     setTab('guias');
+    setMostrarLogin(false);
+    await limpiarCacheAsignaturas();
     await guardarSesionLocal(nuevaSesion);
     setSesion(nuevaSesion);
     await recargarDesdeSQLite(nuevaSesion);
   };
 
-  const handleLogout = async () => {
+  const ejecutarCierreSesion = async () => {
     await borrarSesionLocal();
+    await limpiarCacheAsignaturas();
     setSesion(null);
     setConsultas([]);
     setUltimoResumen(null);
     setTab('guias');
+    setMostrarLogin(false);
+  };
+
+  const handleLogout = () => {
+    const mensajeConfirmacion =
+      pendientesCount > 0
+        ? `Tienes ${pendientesCount} consulta(s) pendiente(s) en la cola offline. Si sales ahora, se enviarán cuando vuelvas a iniciar sesión con internet.\n\n¿Deseas cerrar sesión de todos modos?`
+        : '¿Deseas cerrar tu sesión en este dispositivo? Las guías descargadas en SQLite seguirán disponibles.';
+
+    Alert.alert('Cerrar sesión', mensajeConfirmacion, [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Cerrar sesión',
+        style: 'destructive',
+        onPress: () => {
+          void ejecutarCierreSesion();
+        },
+      },
+    ]);
   };
 
   if (!listo) {
@@ -129,7 +160,26 @@ function MainApp() {
   }
 
   if (!sesion) {
-    return <LoginScreen onLoginSuccess={handleLoginSuccess} />;
+    if (!mostrarLogin) {
+      return (
+        <HomeScreen
+          isOnline={isOnline}
+          documentosEnCache={documentos.length}
+          onIrALogin={(correoSugerido) => {
+            setCorreoInicialLogin(correoSugerido);
+            setMostrarLogin(true);
+          }}
+        />
+      );
+    }
+
+    return (
+      <LoginScreen
+        initialEmail={correoInicialLogin}
+        onLoginSuccess={handleLoginSuccess}
+        onVolverHome={() => setMostrarLogin(false)}
+      />
+    );
   }
 
   // Protección de identidad infantil: mostrar siempre alias_infantil para ESTUDIANTE
@@ -142,14 +192,18 @@ function MainApp() {
     <View style={[styles.root, { paddingTop: insets.top }]}>
       {/* Cabecera */}
       <View style={styles.header}>
-        <View style={{ flex: 1 }}>
+        <View style={{ flex: 1, paddingRight: 8 }}>
           <Text style={styles.headerName}>{nombreEnPantalla}</Text>
           <Text style={styles.headerRole}>
             Rol: {sesion.rol_activo} • Pendientes en cola: {pendientesCount}
           </Text>
         </View>
-        <TouchableOpacity style={styles.logoutBtn} onPress={handleLogout}>
-          <Text style={styles.logoutText}>Salir</Text>
+        <TouchableOpacity
+          style={styles.logoutBtn}
+          onPress={handleLogout}
+          activeOpacity={0.8}
+        >
+          <Text style={styles.logoutText}>Cerrar sesión</Text>
         </TouchableOpacity>
       </View>
 
@@ -244,7 +298,12 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#0F172A',
   },
-  loading: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: '#F1F5F9' },
+  loading: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#F1F5F9',
+  },
   loadingText: { marginTop: 10, color: '#475569', fontSize: 13 },
   header: {
     backgroundColor: '#0F172A',
@@ -257,8 +316,10 @@ const styles = StyleSheet.create({
   headerRole: { color: '#94A3B8', fontSize: 11, marginTop: 2 },
   logoutBtn: {
     backgroundColor: '#1E293B',
+    borderWidth: 1,
+    borderColor: '#334155',
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 8,
   },
   logoutText: { color: '#F8FAFC', fontSize: 12, fontWeight: '700' },

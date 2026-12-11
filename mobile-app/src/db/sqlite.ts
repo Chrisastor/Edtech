@@ -1,5 +1,6 @@
 import * as SQLite from 'expo-sqlite';
 import {
+  AsignaturaMovil,
   ConsultaOfflineItem,
   ConsultaRAGResponse,
   DocumentoLocal,
@@ -55,10 +56,27 @@ export async function initDatabase(): Promise<void> {
       modo_consulta TEXT NOT NULL,
       estado TEXT NOT NULL DEFAULT 'PENDIENTE',
       respuesta_json TEXT,
+      ayuda_offline_json TEXT,
       guardrail_status TEXT,
       creado_en TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS cache_asignaturas_locales (
+      asignatura_id TEXT PRIMARY KEY NOT NULL,
+      curso_id TEXT NOT NULL,
+      nombre_asignatura TEXT NOT NULL,
+      codigo_mineduc TEXT NOT NULL
+    );
   `);
+
+  // Migración segura si la tabla ya existía sin ayuda_offline_json
+  try {
+    await db.execAsync(
+      `ALTER TABLE cola_consultas_offline ADD COLUMN ayuda_offline_json TEXT;`
+    );
+  } catch {
+    // La columna ya existe
+  }
 }
 
 // --- 1. SESIÓN LOCAL (sesion_jwt_local) ---
@@ -181,17 +199,19 @@ export async function encolarConsultaOffline(params: {
   asignatura_id: string;
   pregunta: string;
   modo_consulta: ModoConsulta;
+  ayuda_offline_json?: string | null;
 }): Promise<number> {
   const db = await getDb();
   const res = await db.runAsync(
     `INSERT INTO cola_consultas_offline
-      (curso_id, asignatura_id, pregunta, modo_consulta, estado, respuesta_json, guardrail_status, creado_en)
-     VALUES (?, ?, ?, ?, 'PENDIENTE', NULL, NULL, ?)`,
+      (curso_id, asignatura_id, pregunta, modo_consulta, estado, respuesta_json, ayuda_offline_json, guardrail_status, creado_en)
+     VALUES (?, ?, ?, ?, 'PENDIENTE', NULL, ?, NULL, ?)`,
     [
       params.curso_id,
       params.asignatura_id,
       params.pregunta,
       params.modo_consulta,
+      params.ayuda_offline_json ?? null,
       new Date().toISOString(),
     ]
   );
@@ -221,4 +241,39 @@ export async function marcarConsultaError(idLocal: number): Promise<void> {
     `UPDATE cola_consultas_offline SET estado = 'ERROR' WHERE id_local = ?`,
     [idLocal]
   );
+}
+
+// --- 4. CACHÉ DE ASIGNATURAS (cache_asignaturas_locales) ---
+export async function obtenerAsignaturasLocales(): Promise<AsignaturaMovil[]> {
+  const db = await getDb();
+  return db.getAllAsync<AsignaturaMovil>(
+    `SELECT asignatura_id, curso_id, nombre_asignatura, codigo_mineduc
+     FROM cache_asignaturas_locales
+     ORDER BY nombre_asignatura ASC`
+  );
+}
+
+export async function reemplazarAsignaturasLocales(
+  asignaturas: AsignaturaMovil[]
+): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM cache_asignaturas_locales');
+  for (const asig of asignaturas) {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO cache_asignaturas_locales
+        (asignatura_id, curso_id, nombre_asignatura, codigo_mineduc)
+       VALUES (?, ?, ?, ?)`,
+      [
+        asig.asignatura_id,
+        asig.curso_id,
+        asig.nombre_asignatura,
+        asig.codigo_mineduc,
+      ]
+    );
+  }
+}
+
+export async function limpiarCacheAsignaturas(): Promise<void> {
+  const db = await getDb();
+  await db.runAsync('DELETE FROM cache_asignaturas_locales');
 }

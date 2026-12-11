@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   BookOpen,
   Lock,
@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   KeyRound,
   CheckCircle2,
+  ArrowLeft,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { apiService, USE_MOCK } from '../services/api';
@@ -18,8 +19,11 @@ import { CursoOut, RolRegistroPublico } from '../types/api';
 export default function LoginPage() {
   const { login, register } = useAuth();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
-  const [modo, setModo] = useState<'login' | 'register'>('login');
+  const [modo, setModo] = useState<'login' | 'register'>(
+    searchParams.get('modo') === 'register' ? 'register' : 'login'
+  );
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [nombreVisible, setNombreVisible] = useState<string>('');
@@ -34,6 +38,13 @@ export default function LoginPage() {
 
   const [cargando, setCargando] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const modoParam = searchParams.get('modo');
+    if (modoParam === 'register' || modoParam === 'login') {
+      setModo(modoParam);
+    }
+  }, [searchParams]);
 
   useEffect(() => {
     if (modo === 'register') {
@@ -103,20 +114,28 @@ export default function LoginPage() {
     <div className="min-h-screen bg-gradient-to-br from-indigo-950 via-slate-900 to-indigo-900 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border border-slate-200">
         {/* Cabecera */}
-        <div className="bg-indigo-600 p-6 text-white">
+        <div className="bg-indigo-600 p-6 text-white space-y-3">
           <div className="flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-white/15 rounded-xl">
-                <BookOpen className="w-6 h-6" />
-              </div>
-              <div>
-                <h1 className="text-lg font-bold leading-tight">EdTech IA — Portal Web</h1>
-                <p className="text-xs text-indigo-100">Currículum 1° a 6° Básico · Chile</p>
-              </div>
-            </div>
+            <Link
+              to="/"
+              className="inline-flex items-center gap-1.5 text-xs font-medium text-indigo-100 hover:text-white transition"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Volver al inicio
+            </Link>
             <span className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-white/20">
               {USE_MOCK ? 'MODO MOCK' : 'API REAL'}
             </span>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 bg-white/15 rounded-xl">
+              <BookOpen className="w-6 h-6" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold leading-tight">EdTech IA — Portal Web</h1>
+              <p className="text-xs text-indigo-100">Currículum 1° a 6° Básico · Chile</p>
+            </div>
           </div>
         </div>
 

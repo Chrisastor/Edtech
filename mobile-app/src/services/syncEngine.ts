@@ -7,8 +7,8 @@ import {
   reencolarConsultasError,
   upsertDocumentoLocal,
 } from '../db/sqlite';
-import { DocumentoLocal, DocumentoRemoto, SyncResumen } from '../types/mobile';
-import { obtenerUrlDescargaDocumento, mobileApi, USE_MOCK } from './api';
+import { DocumentoLocal, DocumentoServidor, SyncResumen } from '../types/mobile';
+import { mobileApi, obtenerUrlDescargaDocumento, USE_MOCK } from './api';
 
 async function archivoFisicoExiste(localUri?: string | null): Promise<boolean> {
   if (!localUri || typeof localUri !== 'string') {
@@ -45,7 +45,7 @@ async function archivoFisicoExiste(localUri?: string | null): Promise<boolean> {
 }
 
 async function guardarArchivoFisico(
-  doc: DocumentoRemoto,
+  doc: DocumentoServidor,
   token: string
 ): Promise<{ uri: string; esRespaldoCache: boolean }> {
   const nombreLimpio = (doc.nombre_archivo || `${doc.documento_id}.pdf`).replace(
@@ -58,7 +58,9 @@ async function guardarArchivoFisico(
     `OA: ${doc.objetivo_oa}\n` +
     `SHA256: ${doc.hash_sha256}\n\n` +
     `${doc.resumen_offline || ''}`;
-  const urlDescarga = !USE_MOCK ? obtenerUrlDescargaDocumento(doc.documento_id) : undefined;
+  const urlDescarga = !USE_MOCK
+    ? obtenerUrlDescargaDocumento(doc.documento_id)
+    : undefined;
   const fsAny = FileSystem as any;
 
   // 1. Soporte Expo SDK 54+ (Paths / File)
@@ -88,7 +90,9 @@ async function guardarArchivoFisico(
     }
 
     if (!USE_MOCK) {
-      throw new Error('La API de descarga de archivos no está disponible en este dispositivo.');
+      throw new Error(
+        'La API de descarga de archivos no está disponible en este dispositivo.'
+      );
     }
 
     destino.write(contenidoOffline);
@@ -125,20 +129,24 @@ async function guardarArchivoFisico(
   }
 
   if (!USE_MOCK) {
-    throw new Error('No hay directorio de almacenamiento disponible en el dispositivo.');
+    throw new Error(
+      'No hay directorio de almacenamiento disponible en el dispositivo.'
+    );
   }
 
   return { uri: `sqlite-cache://${nombreSeguro}`, esRespaldoCache: true };
 }
 
-export async function ejecutarSincronizacionCompleta(token: string): Promise<SyncResumen> {
-  let descargados = 0;
-  let omitidosPorHash = 0;
-  let consultasSincronizadas = 0;
-  let errores = 0;
+export async function ejecutarSincronizacionCompleta(
+  token: string
+): Promise<SyncResumen> {
+  let guiasDescargadas = 0;
+  let guiasOmitidasSinCambios = 0;
+  let consultasEnviadas = 0;
+  let consultasConError = 0;
 
   // 1. Sincronización diferencial de Guías PDF mediante hash_sha256 + existencia física
-  const locales = (await obtenerDocumentosLocales()) as DocumentoLocal[];
+  const locales = await obtenerDocumentosLocales();
   const mapaLocalPorId = new Map<string, DocumentoLocal>(
     locales.map((d) => [d.documento_id, d])
   );
@@ -154,7 +162,14 @@ export async function ejecutarSincronizacionCompleta(token: string): Promise<Syn
       : false;
 
     if (hashCoincide && tieneArchivoValido && docLocal?.local_uri) {
-      omitidosPorHash += 1;
+      await upsertDocumentoLocal({
+        ...docLocal,
+        ...docRemoto,
+        local_uri: docLocal.local_uri,
+        estado_sync: 'SINCRONIZADO',
+        actualizado_en: docLocal.actualizado_en,
+      });
+      guiasOmitidasSinCambios += 1;
       continue;
     }
 
@@ -166,16 +181,14 @@ export async function ejecutarSincronizacionCompleta(token: string): Promise<Syn
         estado_sync: 'SINCRONIZADO',
         actualizado_en: new Date().toISOString(),
       });
-      descargados += 1;
+      guiasDescargadas += 1;
     } catch {
-      errores += 1;
+      consultasConError += 1;
     }
   }
 
   // 2. Reencolar consultas en 'ERROR' y enviar cola_consultas_offline pendientes
-  if (typeof reencolarConsultasError === 'function') {
-    await reencolarConsultasError();
-  }
+  await reencolarConsultasError();
 
   const pendientes = await obtenerConsultasPendientes();
   for (const item of pendientes) {
@@ -187,22 +200,18 @@ export async function ejecutarSincronizacionCompleta(token: string): Promise<Syn
         modo_consulta: item.modo_consulta,
       });
       await marcarConsultaSincronizada(item.id_local, respuesta);
-      consultasSincronizadas += 1;
+      consultasEnviadas += 1;
     } catch {
       await marcarConsultaError(item.id_local);
-      errores += 1;
+      consultasConError += 1;
     }
   }
 
   return {
-    descargados,
-    omitidosPorHash,
-    consultasSincronizadas,
-    errores,
-    detalle:
-      `Guías descargadas: ${descargados} | ` +
-      `Omitidas por SHA-256 idéntico: ${omitidosPorHash} | ` +
-      `Consultas offline sincronizadas: ${consultasSincronizadas}` +
-      (errores > 0 ? ` | Errores: ${errores}` : ''),
+    guias_descargadas: guiasDescargadas,
+    guias_omitidas_sin_cambios: guiasOmitidasSinCambios,
+    consultas_enviadas: consultasEnviadas,
+    consultas_con_error: consultasConError,
+    timestamp: new Date().toISOString(),
   };
 }

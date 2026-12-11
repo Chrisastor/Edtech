@@ -1,6 +1,8 @@
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
@@ -10,7 +12,97 @@ from app.api.v1_endpoints import router as v1_router
 from app.core.config import settings
 from app.core.security import get_password_hash
 from app.db.session import AsyncSessionLocal, Base, engine
-from app.models.sql_models import Rol, Usuario
+from app.models.sql_models import Rol, Usuario, VinculoParental
+
+# Carga explícita del .env en os.environ para leer variables SEED_*
+load_dotenv()
+
+
+async def sembrar_usuarios_demo(session) -> None:
+    """Siembra docentes, estudiantes y apoderados vinculados desde .env si SEED_DEMO_USERS=true."""
+    if os.getenv("SEED_DEMO_USERS", "false").lower() != "true":
+        return
+
+    res_roles = await session.execute(select(Rol))
+    roles_map = {r.nombre_rol: r.rol_id for r in res_roles.scalars().all()}
+
+    async def obtener_o_crear_usuario(
+        email: str | None,
+        password: str | None,
+        nombre: str | None,
+        rol_nombre: str,
+        alias: str | None = None,
+        codigo: str | None = None,
+    ) -> Usuario | None:
+        if not email or not password or not nombre or rol_nombre not in roles_map:
+            return None
+
+        email_norm = email.strip().lower()
+        res = await session.execute(
+            select(Usuario).where(Usuario.email_login == email_norm)
+        )
+        existente = res.scalar_one_or_none()
+        if existente:
+            return existente
+
+        nuevo = Usuario(
+            rol_id=roles_map[rol_nombre],
+            email_login=email_norm,
+            password_hash=get_password_hash(password),
+            nombre_visible=nombre.strip(),
+            alias_infantil=alias.strip() if alias else None,
+            codigo_vinculacion=codigo.strip() if codigo else None,
+        )
+        session.add(nuevo)
+        await session.flush()
+        return nuevo
+
+    # 1. Sembrar 4 Docentes (Matemática, Lenguaje, Ciencias Naturales, Historia)
+    for prefijo in ("MAT", "LEN", "CIE", "HIS"):
+        await obtener_o_crear_usuario(
+            email=os.getenv(f"SEED_DOCENTE_{prefijo}_EMAIL"),
+            password=os.getenv(f"SEED_DOCENTE_{prefijo}_PASSWORD"),
+            nombre=os.getenv(f"SEED_DOCENTE_{prefijo}_NOMBRE"),
+            rol_nombre="DOCENTE",
+        )
+
+    # 2. Sembrar 4 Estudiantes y sus 4 Apoderados vinculados
+    for idx in (1, 2, 3, 4):
+        est = await obtener_o_crear_usuario(
+            email=os.getenv(f"SEED_EST_{idx}_EMAIL"),
+            password=os.getenv(f"SEED_EST_{idx}_PASSWORD"),
+            nombre=os.getenv(f"SEED_EST_{idx}_NOMBRE"),
+            rol_nombre="ESTUDIANTE",
+            alias=os.getenv(f"SEED_EST_{idx}_ALIAS"),
+            codigo=os.getenv(f"SEED_EST_{idx}_CODIGO"),
+        )
+        apo = await obtener_o_crear_usuario(
+            email=os.getenv(f"SEED_APO_{idx}_EMAIL"),
+            password=os.getenv(f"SEED_APO_{idx}_PASSWORD"),
+            nombre=os.getenv(f"SEED_APO_{idx}_NOMBRE"),
+            rol_nombre="APODERADO",
+        )
+
+        if est and apo:
+            res_vinc = await session.execute(
+                select(VinculoParental).where(
+                    VinculoParental.apoderado_id == apo.usuario_id,
+                    VinculoParental.estudiante_id == est.usuario_id,
+                )
+            )
+            if not res_vinc.scalar_one_or_none():
+                session.add(
+                    VinculoParental(
+                        apoderado_id=apo.usuario_id,
+                        estudiante_id=est.usuario_id,
+                        parentesco=os.getenv(
+                            f"SEED_APO_{idx}_PARENTESCO", "Apoderado Titular"
+                        ),
+                        autorizado_utp=True,
+                    )
+                )
+
+    await session.commit()
 
 
 @asynccontextmanager
@@ -93,9 +185,12 @@ async def lifespan(app: FastAPI):
                     )
                     await session.commit()
 
+        # 4. Sembrado automático de cuentas demo desde .env
+        await sembrar_usuarios_demo(session)
+
     yield
 
-    # 4. Al apagar el servidor: libera limpiamente el pool de conexiones
+    # 5. Al apagar el servidor: libera limpiamente el pool de conexiones
     await engine.dispose()
 
 

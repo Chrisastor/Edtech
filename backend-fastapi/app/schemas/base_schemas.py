@@ -124,6 +124,7 @@ class DocumentoCurricularOut(BaseModel):
     peso_bytes: int
     hash_sha256: str
     activo_rag: bool
+    resumen_offline: str | None = None
     total_chunks_vectorizados: int = 0
 
     class Config:

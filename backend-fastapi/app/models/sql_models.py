@@ -152,32 +152,22 @@ class DocumentoCurricular(Base):
     documento_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
     )
-
     asignatura_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("asignaturas.asignatura_id", ondelete="CASCADE"),
-        nullable=False
+        nullable=False,
     )
-
     titulo_guia: Mapped[str] = mapped_column(String(250), nullable=False)
     objetivo_oa: Mapped[str] = mapped_column(String(250), nullable=False)
     nombre_archivo: Mapped[str] = mapped_column(String(255), nullable=False)
     ruta_servidor: Mapped[str] = mapped_column(String(500), nullable=False)
     peso_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
-
-    hash_sha256: Mapped[str] = mapped_column(
-        String(64), nullable=False, index=True
-    )
-
-    activo_rag: Mapped[bool] = mapped_column(
-        Boolean, default=True, nullable=False
-    )
-
-    # Fecha de subida del documento.
-    # PostgreSQL genera automáticamente el valor.
+    hash_sha256: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    activo_rag: Mapped[bool] = mapped_column(Boolean, default=True)
+    resumen_offline: Mapped[str | None] = mapped_column(Text, nullable=True)
     subido_en: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False,
-        server_default=func.now()
+        server_default=func.now(),
     )
 
 

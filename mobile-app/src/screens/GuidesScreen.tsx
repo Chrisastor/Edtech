@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Alert,
   Modal,
   ScrollView,
   StyleSheet,
@@ -7,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import * as Sharing from 'expo-sharing';
 import { simularCambioHashEnServidorMock, USE_MOCK } from '../services/api';
 import { DocumentoLocal, SyncResumen } from '../types/mobile';
 
@@ -28,6 +30,7 @@ export default function GuidesScreen({
   const [docSeleccionado, setDocSeleccionado] = useState<DocumentoLocal | null>(null);
   const [avisoHash, setAvisoHash] = useState<string | null>(null);
   const [versionMockActiva, setVersionMockActiva] = useState<1 | 2>(1);
+  const [abriendoPdf, setAbriendoPdf] = useState(false);
 
   const handleSincronizar = async () => {
     if (!isOnline || sincronizando) return;
@@ -44,6 +47,43 @@ export default function GuidesScreen({
         ? 'Se actualizó el SHA-256 de Ciencias 4° (versión 2) en el servidor simulado. Presiona "Sincronizar Guías" para ver la descarga diferencial (1 descargada, 2 omitidas).'
         : 'Se restauró el SHA-256 original (versión 1) de Ciencias 4° en el servidor simulado. Presiona "Sincronizar Guías" para comprobar el cambio de hash.'
     );
+  };
+
+  const handleAbrirPdfLocal = async (doc: DocumentoLocal) => {
+    if (!doc.local_uri || doc.local_uri.startsWith('sqlite-cache://')) {
+      Alert.alert(
+        'Archivo no descargado',
+        'Esta guía solo tiene metadatos en caché. Conéctate a internet y presiona "Sincronizar Guías (SHA-256)" para descargar el archivo PDF.'
+      );
+      return;
+    }
+
+    try {
+      setAbriendoPdf(true);
+      const disponible = await Sharing.isAvailableAsync();
+      if (!disponible) {
+        Alert.alert(
+          'Visor no disponible',
+          `El archivo está guardado localmente en:\n${doc.local_uri}`
+        );
+        return;
+      }
+
+      await Sharing.shareAsync(doc.local_uri, {
+        mimeType: 'application/pdf',
+        dialogTitle: `Abrir o guardar ${doc.nombre_archivo}`,
+        UTI: 'com.adobe.pdf',
+      });
+    } catch (err) {
+      Alert.alert(
+        'No se pudo abrir el PDF',
+        err instanceof Error
+          ? err.message
+          : 'Vuelve a sincronizar la guía con conexión para descargar el archivo.'
+      );
+    } finally {
+      setAbriendoPdf(false);
+    }
   };
 
   return (
@@ -90,7 +130,14 @@ export default function GuidesScreen({
         {ultimoResumen ? (
           <View style={styles.summaryBox}>
             <Text style={styles.summaryTitle}>Resultado última sincronización:</Text>
-            <Text style={styles.summaryText}>{ultimoResumen.detalle}</Text>
+            <Text style={styles.summaryText}>
+              Guías descargadas: {ultimoResumen.guias_descargadas} | Omitidas por SHA-256 idéntico:{' '}
+              {ultimoResumen.guias_omitidas_sin_cambios} | Consultas enviadas:{' '}
+              {ultimoResumen.consultas_enviadas}
+              {ultimoResumen.consultas_con_error > 0
+                ? ` | Errores: ${ultimoResumen.consultas_con_error}`
+                : ''}
+            </Text>
           </View>
         ) : null}
       </View>
@@ -123,7 +170,7 @@ export default function GuidesScreen({
             <Text style={styles.hashText} numberOfLines={1}>
               SHA-256: {doc.hash_sha256}
             </Text>
-            <Text style={styles.tapHint}>Tocar para abrir contenido sin conexión →</Text>
+            <Text style={styles.tapHint}>Tocar para abrir guía y PDF sin conexión →</Text>
           </TouchableOpacity>
         ))
       )}
@@ -144,6 +191,7 @@ export default function GuidesScreen({
             <Text style={styles.modalMeta} numberOfLines={2}>
               Ruta local: {docSeleccionado?.local_uri}
             </Text>
+
             <ScrollView style={styles.modalBody}>
               <Text style={styles.modalContent}>
                 {docSeleccionado?.resumen_offline?.trim()
@@ -151,6 +199,19 @@ export default function GuidesScreen({
                   : 'Guía PDF almacenada localmente en el dispositivo y lista para lectura sin conexión.'}
               </Text>
             </ScrollView>
+
+            {docSeleccionado ? (
+              <TouchableOpacity
+                style={[styles.pdfBtn, abriendoPdf && styles.btnDisabled]}
+                disabled={abriendoPdf}
+                onPress={() => handleAbrirPdfLocal(docSeleccionado)}
+              >
+                <Text style={styles.pdfBtnText}>
+                  {abriendoPdf ? 'Abriendo PDF...' : 'Abrir / Guardar PDF descargado'}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
             <TouchableOpacity
               style={styles.closeBtn}
               onPress={() => setDocSeleccionado(null)}
@@ -278,7 +339,7 @@ const styles = StyleSheet.create({
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 18,
-    maxHeight: '80%',
+    maxHeight: '82%',
   },
   modalTitle: { fontSize: 17, fontWeight: '800', color: '#0F172A', marginTop: 8 },
   modalMeta: { fontSize: 10, color: '#64748B', marginTop: 2, marginBottom: 6 },
@@ -289,9 +350,17 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: '#E2E8F0',
     marginTop: 6,
-    marginBottom: 14,
+    marginBottom: 12,
   },
   modalContent: { fontSize: 14, color: '#1E293B', lineHeight: 21 },
+  pdfBtn: {
+    backgroundColor: '#4F46E5',
+    paddingVertical: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  pdfBtnText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
   closeBtn: {
     backgroundColor: '#0F172A',
     paddingVertical: 12,

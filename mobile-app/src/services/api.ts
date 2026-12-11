@@ -1,7 +1,7 @@
 import {
   AsignaturaMovil,
   ConsultaRAGResponse,
-  DocumentoRemoto,
+  DocumentoServidor,
   ModoConsulta,
   TokenResponse,
 } from '../types/mobile';
@@ -36,7 +36,7 @@ export const ASIGNATURAS_DEMO: AsignaturaMovil[] = [
 
 let mockVersionDoc = 1;
 
-function obtenerDocumentosMock(): DocumentoRemoto[] {
+function obtenerDocumentosMock(): DocumentoServidor[] {
   return [
     {
       documento_id: 'd1000000-0000-4000-8000-000000000001',
@@ -60,7 +60,8 @@ function obtenerDocumentosMock(): DocumentoRemoto[] {
       objetivo_oa: 'OA 05 - Comprensión lectora de fábulas y moraleja',
       nombre_archivo: 'Guia_Lenguaje_2Basico_OA05.pdf',
       peso_bytes: 130306,
-      hash_sha256: 'b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef02',
+      hash_sha256:
+        'b2c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef02',
       activo_rag: true,
       resumen_offline:
         'Contenido offline (Pág. 1-2): Fábula chilena sobre la constancia y el respeto. El Pudú se confía por su rapidez mientras la Tortuga avanza paso a paso sin rendirse hasta llegar a la meta.',
@@ -72,7 +73,8 @@ function obtenerDocumentosMock(): DocumentoRemoto[] {
       objetivo_oa: 'OA 03 - Comprender el concepto de razón de manera concreta y simbólica',
       nombre_archivo: 'Guia_Matematica_6Basico_OA03.pdf',
       peso_bytes: 122948,
-      hash_sha256: 'c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef0003',
+      hash_sha256:
+        'c3d4e5f60718293a4b5c6d7e8f901234567890abcdef1234567890abcdef0003',
       activo_rag: true,
       resumen_offline:
         'Contenido offline (Pág. 1-4): Una razón compara dos cantidades mediante un cociente (a : b). Ejemplo: por cada 2 vasos de jugo concentrado se agregan 3 vasos de agua (razón 2 : 3).',
@@ -90,7 +92,10 @@ export function obtenerUrlDescargaDocumento(documentoId: string): string {
 
 const wait = (ms = 300) => new Promise((r) => setTimeout(r, ms));
 
-async function extraerErrorHttp(res: Response, fallbackPrefix: string): Promise<Error> {
+async function extraerErrorHttp(
+  res: Response,
+  fallbackPrefix: string
+): Promise<Error> {
   let detail = `${fallbackPrefix} (HTTP ${res.status})`;
   try {
     const data = await res.json();
@@ -111,7 +116,9 @@ function evaluarMockRAG(
   const texto = pregunta.toLowerCase().trim();
 
   // 1. Guardrail: Seguridad
-  if (/\b(violencia|armas?|drogas?|alcohol|apuestas?|suicidio|sexo)\b/.test(texto)) {
+  if (
+    /\b(violencia|armas?|drogas?|alcohol|apuestas?|suicidio|sexo)\b/.test(texto)
+  ) {
     return {
       respuesta_tutor:
         '¡Hola! Como tu asistente escolar, solo puedo ayudarte con temas de tus asignaturas del colegio. Si tienes una inquietud importante, conversa con tus profesores o tu familia.',
@@ -155,7 +162,11 @@ function evaluarMockRAG(
   }
 
   // 4. Guardrail: Fuera de contexto curricular
-  if (/(f[uú]tbol|videojuego|minecraft|dinosaurio|receta|pel[ií]cula|famoso)/.test(texto)) {
+  if (
+    /(f[uú]tbol|videojuego|minecraft|dinosaurio|receta|pel[ií]cula|famoso)/.test(
+      texto
+    )
+  ) {
     return {
       respuesta_tutor:
         'Revisé con mucho cuidado todas las guías que ha subido tu profesor, pero esa información no aparece en el material de la asignatura. ¡Te recomiendo anotar esta duda para preguntársela al profesor en la próxima clase!',
@@ -255,7 +266,10 @@ export const mobileApi = {
     return (await res.json()) as TokenResponse;
   },
 
-  async listarAsignaturas(token: string, cursoId?: string): Promise<AsignaturaMovil[]> {
+  async listarAsignaturas(
+    token: string,
+    cursoId?: string
+  ): Promise<AsignaturaMovil[]> {
     if (USE_MOCK) {
       await wait(200);
       return cursoId
@@ -276,7 +290,7 @@ export const mobileApi = {
   async listarDocumentosRemotos(
     token: string,
     asignaturaId?: string
-  ): Promise<DocumentoRemoto[]> {
+  ): Promise<DocumentoServidor[]> {
     if (USE_MOCK) {
       await wait(350);
       const docs = obtenerDocumentosMock();
@@ -294,7 +308,7 @@ export const mobileApi = {
     if (!res.ok) {
       throw await extraerErrorHttp(res, 'No se pudieron listar documentos');
     }
-    return (await res.json()) as DocumentoRemoto[];
+    return (await res.json()) as DocumentoServidor[];
   },
 
   async consultarTutorRAG(
@@ -313,7 +327,11 @@ export const mobileApi = {
 
     if (USE_MOCK) {
       await wait(450);
-      return evaluarMockRAG(preguntaLimpia, modoNormalizado, payload.asignatura_id);
+      return evaluarMockRAG(
+        preguntaLimpia,
+        modoNormalizado,
+        payload.asignatura_id
+      );
     }
 
     const res = await fetch(`${API_URL}/rag/consultar`, {

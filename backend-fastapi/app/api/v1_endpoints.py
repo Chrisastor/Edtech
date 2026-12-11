@@ -94,6 +94,37 @@ class DocenteUpdate(BaseModel):
     password: str | None = Field(default=None, min_length=8)
 
 
+async def _obtener_cursos_permitidos_ids(
+    db: AsyncSession, usuario: Usuario
+) -> list[uuid.UUID] | None:
+    """
+    Retorna None si el usuario (DOCENTE / COORDINADOR_UTP) puede ver todos los cursos,
+    o la lista exacta de curso_id autorizados para ESTUDIANTE y APODERADO.
+    """
+    rol_nombre = (usuario.rol.nombre_rol or "").strip().upper() if usuario.rol else ""
+    if rol_nombre == "ESTUDIANTE":
+        res = await db.execute(
+            select(Matricula.curso_id)
+            .where(Matricula.estudiante_id == usuario.usuario_id)
+            .distinct()
+        )
+        return list(res.scalars().all())
+
+    if rol_nombre == "APODERADO":
+        res = await db.execute(
+            select(Matricula.curso_id)
+            .join(
+                VinculoParental,
+                VinculoParental.estudiante_id == Matricula.estudiante_id,
+            )
+            .where(VinculoParental.apoderado_id == usuario.usuario_id)
+            .distinct()
+        )
+        return list(res.scalars().all())
+
+    return None
+
+
 async def generar_codigo_vinculacion_unico(db: AsyncSession) -> str:
     for _ in range(40):
         codigo = f"{secrets.randbelow(10000):04d}"
@@ -447,14 +478,19 @@ async def listar_cursos_catalogo_publico(db: AsyncSession = Depends(get_pg_db)):
     "/cursos", response_model=list[CursoOut], tags=["Gestión Académica (UTP y Docente)"]
 )
 async def listar_cursos(
-    _usuario: Usuario = Depends(require_cualquier_rol),
+    usuario: Usuario = Depends(require_cualquier_rol),
     db: AsyncSession = Depends(get_pg_db),
 ):
-    res = await db.execute(
-        select(Curso).order_by(
-            Curso.anio_lectivo.desc(), Curso.nivel_basico, Curso.letra_paralelo
-        )
+    cursos_permitidos = await _obtener_cursos_permitidos_ids(db, usuario)
+    stmt = select(Curso).order_by(
+        Curso.anio_lectivo.desc(), Curso.nivel_basico, Curso.letra_paralelo
     )
+    if cursos_permitidos is not None:
+        if not cursos_permitidos:
+            return []
+        stmt = stmt.where(Curso.curso_id.in_(cursos_permitidos))
+
+    res = await db.execute(stmt)
     return res.scalars().all()
 
 
@@ -562,12 +598,22 @@ async def eliminar_curso(
 )
 async def listar_asignaturas(
     curso_id: uuid.UUID | None = Query(default=None),
-    _usuario: Usuario = Depends(require_cualquier_rol),
+    usuario: Usuario = Depends(require_cualquier_rol),
     db: AsyncSession = Depends(get_pg_db),
 ):
+    cursos_permitidos = await _obtener_cursos_permitidos_ids(db, usuario)
     stmt = select(Asignatura).order_by(Asignatura.nombre_asignatura)
+
+    if cursos_permitidos is not None:
+        if not cursos_permitidos:
+            return []
+        if curso_id is not None and curso_id not in cursos_permitidos:
+            return []
+        stmt = stmt.where(Asignatura.curso_id.in_(cursos_permitidos))
+
     if curso_id is not None:
         stmt = stmt.where(Asignatura.curso_id == curso_id)
+
     res = await db.execute(stmt)
     return res.scalars().all()
 
@@ -785,12 +831,22 @@ async def matricular_y_vincular_apoderado(
 @router.get("/comunicados", tags=["Gestión Académica (UTP y Docente)"])
 async def listar_comunicados(
     curso_id: uuid.UUID | None = Query(default=None),
-    _usuario: Usuario = Depends(require_cualquier_rol),
+    usuario: Usuario = Depends(require_cualquier_rol),
     db: AsyncSession = Depends(get_pg_db),
 ):
+    cursos_permitidos = await _obtener_cursos_permitidos_ids(db, usuario)
     stmt = select(Comunicado).order_by(Comunicado.fecha_evento.desc())
+
+    if cursos_permitidos is not None:
+        if not cursos_permitidos:
+            return []
+        if curso_id is not None and curso_id not in cursos_permitidos:
+            return []
+        stmt = stmt.where(Comunicado.curso_id.in_(cursos_permitidos))
+
     if curso_id is not None:
         stmt = stmt.where(Comunicado.curso_id == curso_id)
+
     res = await db.execute(stmt)
     items = res.scalars().all()
     return [
@@ -862,12 +918,24 @@ async def eliminar_comunicado(
 )
 async def listar_documentos_curriculares(
     asignatura_id: uuid.UUID | None = Query(default=None),
-    _usuario: Usuario = Depends(require_cualquier_rol),
+    usuario: Usuario = Depends(require_cualquier_rol),
     db: AsyncSession = Depends(get_pg_db),
 ):
-    stmt = select(DocumentoCurricular).order_by(DocumentoCurricular.subido_en.desc())
+    cursos_permitidos = await _obtener_cursos_permitidos_ids(db, usuario)
+    stmt = (
+        select(DocumentoCurricular)
+        .join(Asignatura, DocumentoCurricular.asignatura_id == Asignatura.asignatura_id)
+        .order_by(DocumentoCurricular.subido_en.desc())
+    )
+
+    if cursos_permitidos is not None:
+        if not cursos_permitidos:
+            return []
+        stmt = stmt.where(Asignatura.curso_id.in_(cursos_permitidos))
+
     if asignatura_id is not None:
         stmt = stmt.where(DocumentoCurricular.asignatura_id == asignatura_id)
+
     res = await db.execute(stmt)
     docs = res.scalars().all()
 
@@ -916,6 +984,11 @@ async def subir_y_vectorizar_guia_pdf(
     contenido_bytes = await archivo_pdf.read()
     hash_archivo = PDFProcessorService.compute_sha256(contenido_bytes)
     chunks = PDFProcessorService.extract_and_chunk_pdf(contenido_bytes)
+    resumen_offline = await HybridRAGEngine.generate_offline_study_pack(
+        titulo_guia=titulo_guia.strip(),
+        objetivo_oa=objetivo_oa.strip(),
+        chunks=chunks,
+    )
 
     nombre_seguro = f"{uuid.uuid4()}_{archivo_pdf.filename.replace(' ', '_')}"
     ruta_fisica = settings.STORAGE_DIR / nombre_seguro
@@ -931,6 +1004,7 @@ async def subir_y_vectorizar_guia_pdf(
         peso_bytes=len(contenido_bytes),
         hash_sha256=hash_archivo,
         activo_rag=activo_rag,
+        resumen_offline=resumen_offline,
     )
     db.add(nuevo_doc)
     await db.flush()
@@ -963,17 +1037,26 @@ async def subir_y_vectorizar_guia_pdf(
 )
 async def descargar_guia_pdf(
     documento_id: uuid.UUID,
-    _usuario: Usuario = Depends(require_cualquier_rol),
+    usuario: Usuario = Depends(require_cualquier_rol),
     db: AsyncSession = Depends(get_pg_db),
 ):
     res = await db.execute(
-        select(DocumentoCurricular).where(
-            DocumentoCurricular.documento_id == documento_id
-        )
+        select(DocumentoCurricular, Asignatura.curso_id)
+        .join(Asignatura, DocumentoCurricular.asignatura_id == Asignatura.asignatura_id)
+        .where(DocumentoCurricular.documento_id == documento_id)
     )
-    doc = res.scalar_one_or_none()
-    if not doc:
+    fila = res.first()
+    if not fila:
         raise HTTPException(status_code=404, detail="Guía curricular no encontrada.")
+
+    doc, curso_doc_id = fila
+    cursos_permitidos = await _obtener_cursos_permitidos_ids(db, usuario)
+    if cursos_permitidos is not None and curso_doc_id not in cursos_permitidos:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes acceso a guías de un curso en el que no estás matriculado.",
+        )
+
     return FileResponse(
         path=doc.ruta_servidor,
         filename=doc.nombre_archivo,
@@ -992,6 +1075,25 @@ async def consultar_tutor_rag(
     usuario: Usuario = Depends(require_cualquier_rol),
     db: AsyncSession = Depends(get_pg_db),
 ):
+    cursos_permitidos = await _obtener_cursos_permitidos_ids(db, usuario)
+    if cursos_permitidos is not None and datos.curso_id not in cursos_permitidos:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="No tienes permiso para consultar asignaturas de un curso no asignado.",
+        )
+
+    res_asig = await db.execute(
+        select(Asignatura).where(
+            Asignatura.asignatura_id == datos.asignatura_id,
+            Asignatura.curso_id == datos.curso_id,
+        )
+    )
+    if not res_asig.scalar_one_or_none():
+        raise HTTPException(
+            status_code=404,
+            detail="La asignatura no existe o no pertenece al curso seleccionado.",
+        )
+
     modo_normalizado = datos.modo_consulta.strip().upper()
     hash_anonimo = generate_anonymous_session_hash(
         str(usuario.usuario_id), str(datos.curso_id)

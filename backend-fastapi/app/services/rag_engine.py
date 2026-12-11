@@ -18,7 +18,7 @@ if settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "sin_configurar":
 class HybridRAGEngine:
     """
     Orquestador del Motor Híbrido RAG (Gemini Cloud API + Gemma Local en RTX 4060).
-    Implementa patrón Circuit Breaker para Alta Disponibilidad (SLA-02 / CP-10).
+    Implementa patrón Circuit Breaker para Alta Disponibilidad y soporte de paquete offline.
     """
 
     SYSTEM_PROMPT_ESTUDIANTE = """Eres un tutor escolar socrático, amable y motivador para niños de 1° a 6° básico en Chile.
@@ -58,9 +58,15 @@ REGLAS ESTRICTAS:
                 content=texto,
                 output_dimensionality=768,
             )
-            embedding = res.get("embedding") if isinstance(res, dict) else getattr(res, "embedding", None)
+            embedding = (
+                res.get("embedding")
+                if isinstance(res, dict)
+                else getattr(res, "embedding", None)
+            )
             if not isinstance(embedding, list) or len(embedding) != 768:
-                raise RuntimeError("El embedding de respaldo no devolvió exactamente 768 dimensiones.")
+                raise RuntimeError(
+                    "El embedding de respaldo no devolvió exactamente 768 dimensiones."
+                )
             return [float(x) for x in embedding]
 
     @staticmethod
@@ -196,3 +202,47 @@ REGLAS ESTRICTAS:
             if not texto_ollama:
                 raise RuntimeError("Ollama devolvió una respuesta vacía.")
             return texto_ollama, f"OLLAMA_LOCAL_RTX4060 ({settings.OLLAMA_LLM_MODEL})"
+
+    @staticmethod
+    async def generate_offline_study_pack(
+        titulo_guia: str,
+        objetivo_oa: str,
+        chunks: list[dict[str, Any]],
+    ) -> str:
+        """
+        Genera una síntesis breve y ligera al vectorizar una guía PDF para apoyar
+        el estudio en hogares sin conexión a internet (se guarda en resumen_offline).
+        """
+        texto_muestra = "\n".join(
+            f"[Pág. {c['pagina_origen']}] {c['texto_fragmento'][:450]}"
+            for c in chunks[:4]
+        )
+
+        fallback_resumen = (
+            f"Objetivo ({objetivo_oa}): Guía '{titulo_guia}'. "
+            + " ".join(
+                f"Pág. {c['pagina_origen']}: {c['texto_fragmento'][:140].strip()}..."
+                for c in chunks[:2]
+            )
+        )[:900]
+
+        prompt = (
+            "Eres un asistente pedagógico para educación básica en Chile (1° a 6° básico). "
+            "Resume en español, de forma clara y breve (máximo 120 palabras), los conceptos "
+            "principales y qué debe observar el estudiante o apoderado en esta guía para "
+            "empezar a trabajar sin internet. No des respuestas de ejercicios.\n\n"
+            f"Guía: {titulo_guia}\n"
+            f"OA: {objetivo_oa}\n"
+            f"Extractos:\n{texto_muestra}"
+        )
+
+        try:
+            respuesta, _ = await HybridRAGEngine.generate_socratic_response(
+                pregunta_usuario=prompt,
+                chunks_recuperados=chunks[:3],
+                modo="ALUMNO",
+            )
+            limpio = " ".join((respuesta or "").split()).strip()
+            return limpio[:900] if len(limpio) >= 30 else fallback_resumen
+        except Exception:
+            return fallback_resumen

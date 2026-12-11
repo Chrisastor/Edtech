@@ -1,30 +1,14 @@
-export type RolNombre =
-  | 'COORDINADOR_UTP'
-  | 'DOCENTE'
-  | 'DOCENTE_UTP'
-  | 'ESTUDIANTE'
-  | 'APODERADO';
-
+export type RolUsuario = 'DOCENTE_UTP' | 'ESTUDIANTE' | 'APODERADO';
 export type ModoConsulta = 'ALUMNO' | 'PADRE';
-
-export type GuardrailStatus =
-  | 'APROBADO'
-  | 'BLOQUEADO_INJECTION'
-  | 'BLOQUEADO_SIN_CONTEXTO'
-  | 'BLOQUEADO_SEGURIDAD'
-  | 'CONTENIDO_SOCRATICO';
-
-export type EstadoConsultaOffline = 'PENDIENTE' | 'SINCRONIZADA' | 'ERROR';
-
-export type EstadoSyncDocumento = 'SINCRONIZADO' | 'PENDIENTE' | 'ERROR';
+export type EstadoSincronizacion = 'PENDIENTE' | 'SINCRONIZADA' | 'ERROR';
 
 export interface TokenResponse {
   access_token: string;
   token_type: string;
-  rol_activo: RolNombre;
+  rol_activo: RolUsuario;
   usuario_id: string;
   nombre_visible: string;
-  alias_infantil: string | null;
+  alias_infantil?: string | null;
 }
 
 export interface AsignaturaMovil {
@@ -34,7 +18,7 @@ export interface AsignaturaMovil {
   codigo_mineduc: string;
 }
 
-export interface DocumentoRemoto {
+export interface DocumentoServidor {
   documento_id: string;
   asignatura_id: string;
   titulo_guia: string;
@@ -43,12 +27,12 @@ export interface DocumentoRemoto {
   peso_bytes: number;
   hash_sha256: string;
   activo_rag: boolean;
-  resumen_offline?: string;
+  resumen_offline?: string | null;
 }
 
-export interface DocumentoLocal extends DocumentoRemoto {
+export interface DocumentoLocal extends DocumentoServidor {
   local_uri: string;
-  estado_sync: EstadoSyncDocumento;
+  estado_sync: 'SINCRONIZADO' | 'PENDIENTE_DESCARGA';
   actualizado_en: string;
 }
 
@@ -56,15 +40,24 @@ export interface FuenteCurricular {
   guia: string;
   oa: string;
   pagina: number;
-  similitud: number;
+  similitud?: number;
 }
 
 export interface ConsultaRAGResponse {
   respuesta_tutor: string;
   similitud_coseno_max: number;
-  guardrail_status: GuardrailStatus;
+  guardrail_status: string;
   motor_utilizado: string;
   fuentes_curriculares: FuenteCurricular[];
+}
+
+export interface AyudaOfflineBase {
+  guia_titulo: string;
+  objetivo_oa: string;
+  resumen_base: string;
+  pasos_sugeridos: string[];
+  pregunta_reflexion: string;
+  generado_en: string;
 }
 
 export interface ConsultaOfflineItem {
@@ -73,16 +66,17 @@ export interface ConsultaOfflineItem {
   asignatura_id: string;
   pregunta: string;
   modo_consulta: ModoConsulta;
-  estado: EstadoConsultaOffline;
+  estado: EstadoSincronizacion;
   respuesta_json: string | null;
-  guardrail_status: GuardrailStatus | string | null;
+  ayuda_offline_json?: string | null;
+  guardrail_status: string | null;
   creado_en: string;
 }
 
 export interface SyncResumen {
-  descargados: number;
-  omitidosPorHash: number;
-  consultasSincronizadas: number;
-  errores: number;
-  detalle: string;
+  guias_descargadas: number;
+  guias_omitidas_sin_cambios: number;
+  consultas_enviadas: number;
+  consultas_con_error: number;
+  timestamp: string;
 }
