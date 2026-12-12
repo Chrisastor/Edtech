@@ -1,6 +1,11 @@
 import uuid
 from datetime import date
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
+
+
+class MensajeChatTurno(BaseModel):
+    rol: str = Field(..., pattern="^(USUARIO|TUTOR)$")
+    texto: str = Field(..., min_length=1, max_length=2500)
 
 
 class TokenResponse(BaseModel):
@@ -14,7 +19,7 @@ class TokenResponse(BaseModel):
 
 
 class UsuarioRegistroPublico(BaseModel):
-    email_login: EmailStr
+    email_login: EmailStr | None = None
     password: str = Field(..., min_length=6, max_length=100)
     nombre_visible: str = Field(..., min_length=2, max_length=100)
     alias_infantil: str | None = Field(default=None, max_length=50)
@@ -23,15 +28,26 @@ class UsuarioRegistroPublico(BaseModel):
     codigo_vinculacion: str | None = Field(default=None, pattern=r"^\d{4}$")
     parentesco: str | None = Field(default="Apoderado Titular", max_length=50)
 
-    @field_validator("email_login")
+    @field_validator("email_login", mode="before")
     @classmethod
-    def normalizar_email(cls, v: EmailStr) -> str:
-        return str(v).strip().lower()
+    def limpiar_email(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = str(v).strip().lower()
+        return limpio if limpio else None
 
-    @field_validator("nombre_rol")
+    @field_validator("alias_infantil", mode="before")
+    @classmethod
+    def limpiar_alias(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        limpio = str(v).strip()
+        return limpio if limpio else None
+
+    @field_validator("nombre_rol", mode="before")
     @classmethod
     def normalizar_rol(cls, v: str) -> str:
-        return v.strip().upper()
+        return str(v).strip().upper()
 
     @field_validator("codigo_vinculacion", mode="before")
     @classmethod
@@ -40,6 +56,16 @@ class UsuarioRegistroPublico(BaseModel):
             return None
         limpio = str(v).strip()
         return limpio if limpio else None
+
+    @model_validator(mode="after")
+    def validar_identificador_por_rol(self) -> "UsuarioRegistroPublico":
+        if self.nombre_rol == "ESTUDIANTE":
+            if not self.alias_infantil or len(self.alias_infantil) < 2:
+                raise ValueError("El estudiante debe elegir un apodo o alias infantil de al menos 2 caracteres.")
+        elif self.nombre_rol == "APODERADO":
+            if not self.email_login:
+                raise ValueError("El apoderado debe ingresar un correo electrónico válido.")
+        return self
 
 
 class UsuarioDocenteCreate(BaseModel):
@@ -141,8 +167,9 @@ class FuenteCurricularOut(BaseModel):
 class ConsultaRAGRequest(BaseModel):
     curso_id: uuid.UUID
     asignatura_id: uuid.UUID
-    pregunta: str = Field(..., min_length=4, max_length=600)
+    pregunta: str = Field(..., min_length=2, max_length=600)
     modo_consulta: str = Field(default="ALUMNO", pattern="^(ALUMNO|PADRE)$")
+    historial_chat: list[MensajeChatTurno] = Field(default_factory=list, max_length=8)
 
     @field_validator("modo_consulta")
     @classmethod

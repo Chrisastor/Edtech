@@ -1,6 +1,18 @@
-export type RolUsuario = 'DOCENTE_UTP' | 'ESTUDIANTE' | 'APODERADO';
+export type RolUsuario =
+  | 'COORDINADOR_UTP'
+  | 'DOCENTE'
+  | 'DOCENTE_UTP'
+  | 'ESTUDIANTE'
+  | 'APODERADO';
+
 export type ModoConsulta = 'ALUMNO' | 'PADRE';
+
 export type EstadoSincronizacion = 'PENDIENTE' | 'SINCRONIZADA' | 'ERROR';
+
+export interface MensajeChatTurno {
+  rol: 'USUARIO' | 'TUTOR';
+  texto: string;
+}
 
 export interface TokenResponse {
   access_token: string;
@@ -29,6 +41,8 @@ export interface DocumentoServidor {
   activo_rag: boolean;
   resumen_offline?: string | null;
 }
+
+export type DocumentoRemoto = DocumentoServidor;
 
 export interface DocumentoLocal extends DocumentoServidor {
   local_uri: string;

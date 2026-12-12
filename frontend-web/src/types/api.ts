@@ -16,6 +16,11 @@ export type GuardrailStatus =
   | 'BLOQUEADO_SEGURIDAD'
   | 'CONTENIDO_SOCRATICO';
 
+export interface MensajeChatTurno {
+  rol: 'USUARIO' | 'TUTOR';
+  texto: string;
+}
+
 export interface TokenResponse {
   access_token: string;
   token_type: string;
@@ -103,6 +108,7 @@ export interface ComunicadoCreate {
 
 export interface ComunicadoOut extends ComunicadoCreate {
   comunicado_id: string;
+  docente_id?: string;
 }
 
 export interface DocumentoCurricularOut {
@@ -111,9 +117,11 @@ export interface DocumentoCurricularOut {
   titulo_guia: string;
   objetivo_oa: string;
   nombre_archivo: string;
+  ruta_servidor?: string;
   peso_bytes: number;
   hash_sha256: string;
   activo_rag: boolean;
+  resumen_offline?: string | null;
   total_chunks_vectorizados: number;
 }
 
@@ -129,6 +137,7 @@ export interface ConsultaRAGRequest {
   asignatura_id: string;
   pregunta: string;
   modo_consulta: ModoConsultaRAG;
+  historial_chat?: MensajeChatTurno[];
 }
 
 export interface ConsultaRAGResponse {

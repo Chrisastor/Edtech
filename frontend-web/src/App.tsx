@@ -170,12 +170,7 @@ export default function App() {
   return (
     <Routes>
       <Route path="/" element={<HomePage />} />
-      <Route
-        path="/login"
-        element={
-          session ? <Navigate replace to={destinoAutenticado} /> : <LoginPage />
-        }
-      />
+      <Route path="/login" element={<LoginPage />} />
       <Route path="/acceso-denegado" element={<AccesoDenegadoCP08 />} />
       <Route
         path="/dashboard"
@@ -193,7 +188,10 @@ export default function App() {
           </ProtectedFamiliaRoute>
         }
       />
-      <Route path="*" element={<Navigate replace to="/" />} />
+      <Route
+        path="*"
+        element={<Navigate replace to={session ? destinoAutenticado : '/'} />}
+      />
     </Routes>
   );
 }

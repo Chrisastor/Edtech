@@ -1,3 +1,4 @@
+import logging
 import uuid
 from typing import Any
 
@@ -9,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import settings
 from app.models.sql_models import DocumentoCurricular, EmbeddingVectorial
 
+logger = logging.getLogger(__name__)
 genai: Any = _genai
 
 if settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "sin_configurar":
@@ -36,11 +38,15 @@ REGLAS ESTRICTAS:
     @staticmethod
     async def generate_embedding_768(texto: str) -> list[float]:
         """Genera vector de 768 dimensiones en la RTX 4060 vía Ollama (nomic-embed-text)."""
+        texto_limpio = (texto or "").strip()
+        if not texto_limpio:
+            raise ValueError("No se puede generar embedding para un texto vacío.")
+
         try:
             async with httpx.AsyncClient(timeout=20.0) as client:
                 resp = await client.post(
                     f"{settings.OLLAMA_BASE_URL}/api/embeddings",
-                    json={"model": settings.OLLAMA_EMBED_MODEL, "prompt": texto},
+                    json={"model": settings.OLLAMA_EMBED_MODEL, "prompt": texto_limpio},
                 )
                 resp.raise_for_status()
                 payload = resp.json()
@@ -48,14 +54,16 @@ REGLAS ESTRICTAS:
                 if isinstance(vector, list) and len(vector) >= 768:
                     return [float(x) for x in vector[:768]]
                 raise ValueError("Respuesta de embedding de Ollama inválida o incompleta.")
-        except Exception:
+        except Exception as exc:
+            logger.warning("Fallo embedding Ollama (%s); evaluando respaldo Gemini.", exc)
             if not settings.GEMINI_API_KEY or settings.GEMINI_API_KEY == "sin_configurar":
                 raise RuntimeError(
                     "Fallo al generar embedding en Ollama y GEMINI_API_KEY no está configurada."
-                )
+                ) from exc
+
             res = genai.embed_content(
                 model="models/text-embedding-004",
-                content=texto,
+                content=texto_limpio,
                 output_dimensionality=768,
             )
             embedding = (
@@ -74,8 +82,9 @@ REGLAS ESTRICTAS:
         db: AsyncSession,
         asignatura_id: uuid.UUID,
         pregunta_usuario: str,
+        historial_chat: list[dict[str, str]] | None = None,
     ) -> str:
-        """Enriquece la consulta de búsqueda con los títulos y OA activos de la asignatura."""
+        """Enriquece la consulta de búsqueda con los títulos, OA activos y contexto previo del chat."""
         stmt = select(
             DocumentoCurricular.titulo_guia, DocumentoCurricular.objetivo_oa
         ).where(
@@ -84,13 +93,25 @@ REGLAS ESTRICTAS:
         )
         res = await db.execute(stmt)
         docs = res.all()
-        if not docs:
-            return pregunta_usuario
 
-        resumen_guias = "; ".join(
-            f"{d.titulo_guia} ({d.objetivo_oa})" for d in docs
-        )
-        return f"{pregunta_usuario} — Material de la asignatura: {resumen_guias}"
+        partes = [pregunta_usuario.strip()]
+        if historial_chat:
+            ultimos = historial_chat[-2:]
+            resumen_turno = " | ".join(
+                f"{m.get('rol', 'TURNO')}: {str(m.get('texto', ''))[:220]}"
+                for m in ultimos
+                if str(m.get("texto", "")).strip()
+            )
+            if resumen_turno:
+                partes.append(f"Contexto previo del chat: {resumen_turno}")
+
+        if docs:
+            resumen_guias = "; ".join(
+                f"{d.titulo_guia} ({d.objetivo_oa})" for d in docs
+            )
+            partes.append(f"Material de la asignatura: {resumen_guias}")
+
+        return " — ".join(partes)
 
     @staticmethod
     async def retrieve_relevant_chunks(
@@ -143,14 +164,31 @@ REGLAS ESTRICTAS:
         pregunta_usuario: str,
         chunks_recuperados: list[dict],
         modo: str = "ALUMNO",
+        historial_chat: list[dict[str, str]] | None = None,
     ) -> tuple[str, str]:
         modo_limpio = (modo or "ALUMNO").strip().upper()
         contexto_formateado = "\n\n".join(
             [
-                f"[Guía: {c['titulo_guia']} | {c['objetivo_oa']} | Pág. {c['pagina_origen']}]: {c['texto_fragmento']}"
+                f"[Guía: {c.get('titulo_guia', 'Guía')} | {c.get('objetivo_oa', 'OA')} | Pág. {c.get('pagina_origen', '?')}]: {c.get('texto_fragmento', '')}"
                 for c in chunks_recuperados
             ]
         )
+
+        historial_formateado = ""
+        if historial_chat:
+            lineas = [
+                f"{'Estudiante/Apoderado' if m.get('rol') == 'USUARIO' else 'Tutor'}: {str(m.get('texto', ''))[:350]}"
+                for m in historial_chat[-6:]
+                if str(m.get("texto", "")).strip()
+            ]
+            if lineas:
+                historial_formateado = (
+                    "--- [CONVERSACIÓN PREVIA] ---\n"
+                    + "\n".join(lineas)
+                    + "\nNota: Continúa la conversación sin repetir saludos iniciales ni volver a empezar desde cero. "
+                    "Valora brevemente lo que respondió el usuario y da el siguiente paso guiado.\n"
+                    "-----------------------------\n\n"
+                )
 
         system_instruction = (
             cls.SYSTEM_PROMPT_APODERADO
@@ -160,11 +198,11 @@ REGLAS ESTRICTAS:
         prompt_final = (
             f"{system_instruction}\n\n"
             f"--- [CONTEXTO DEL PROFESOR] ---\n{contexto_formateado}\n-------------------------------\n\n"
-            f"Consulta del {modo_limpio.lower()}: {pregunta_usuario}\n"
+            f"{historial_formateado}"
+            f"Consulta del {modo_limpio.lower()}: {pregunta_usuario.strip()}\n"
             f"Respuesta guiada:"
         )
 
-        # 1. Intento Primario: Gemini Cloud API (si está configurada)
         if settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "sin_configurar":
             try:
                 model = genai.GenerativeModel(settings.GEMINI_MODEL)
@@ -180,12 +218,10 @@ REGLAS ESTRICTAS:
                     return texto_respuesta, "GEMINI_CLOUD_API"
                 raise ValueError("Respuesta vacía de Gemini Cloud API.")
             except Exception as e:
-                print(
-                    f"[Circuit Breaker Activado] Fallo en Gemini API ({e}). "
-                    f"Conmutando a Ollama Local RTX 4060..."
+                logger.warning(
+                    "Circuit breaker activado en Gemini API (%s); conmutando a Ollama.", e
                 )
 
-        # 2. Inferencia Local en RTX 4060 (Ollama)
         async with httpx.AsyncClient(timeout=60.0) as client:
             resp = await client.post(
                 f"{settings.OLLAMA_BASE_URL}/api/generate",
@@ -193,7 +229,10 @@ REGLAS ESTRICTAS:
                     "model": settings.OLLAMA_LLM_MODEL,
                     "prompt": prompt_final,
                     "stream": False,
-                    "options": {"temperature": 0.1},
+                    "options": {
+                        "temperature": 0.1,
+                        "num_predict": 450,
+                    },
                 },
             )
             resp.raise_for_status()
@@ -214,14 +253,14 @@ REGLAS ESTRICTAS:
         el estudio en hogares sin conexión a internet (se guarda en resumen_offline).
         """
         texto_muestra = "\n".join(
-            f"[Pág. {c['pagina_origen']}] {c['texto_fragmento'][:450]}"
+            f"[Pág. {c.get('pagina_origen', '?')}] {str(c.get('texto_fragmento', ''))[:450]}"
             for c in chunks[:4]
         )
 
         fallback_resumen = (
             f"Objetivo ({objetivo_oa}): Guía '{titulo_guia}'. "
             + " ".join(
-                f"Pág. {c['pagina_origen']}: {c['texto_fragmento'][:140].strip()}..."
+                f"Pág. {c.get('pagina_origen', '?')}: {str(c.get('texto_fragmento', ''))[:140].strip()}..."
                 for c in chunks[:2]
             )
         )[:900]
@@ -237,12 +276,38 @@ REGLAS ESTRICTAS:
         )
 
         try:
-            respuesta, _ = await HybridRAGEngine.generate_socratic_response(
-                pregunta_usuario=prompt,
-                chunks_recuperados=chunks[:3],
-                modo="ALUMNO",
-            )
-            limpio = " ".join((respuesta or "").split()).strip()
-            return limpio[:900] if len(limpio) >= 30 else fallback_resumen
-        except Exception:
+            if settings.GEMINI_API_KEY and settings.GEMINI_API_KEY != "sin_configurar":
+                model = genai.GenerativeModel(settings.GEMINI_MODEL)
+                response = await model.generate_content_async(
+                    prompt,
+                    generation_config={
+                        "temperature": 0.2,
+                        "max_output_tokens": 220,
+                    },
+                )
+                texto_respuesta = (getattr(response, "text", None) or "").strip()
+                if texto_respuesta:
+                    limpio = " ".join(texto_respuesta.split()).strip()
+                    return limpio[:900] if len(limpio) >= 30 else fallback_resumen
+
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                resp = await client.post(
+                    f"{settings.OLLAMA_BASE_URL}/api/generate",
+                    json={
+                        "model": settings.OLLAMA_LLM_MODEL,
+                        "prompt": prompt,
+                        "stream": False,
+                        "options": {
+                            "temperature": 0.2,
+                            "num_predict": 220,
+                        },
+                    },
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                texto_ollama = (data.get("response") or "").strip()
+                limpio = " ".join(texto_ollama.split()).strip()
+                return limpio[:900] if len(limpio) >= 30 else fallback_resumen
+        except Exception as exc:
+            logger.warning("Fallo al generar resumen_offline (%s); usando respaldo.", exc)
             return fallback_resumen

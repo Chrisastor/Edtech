@@ -24,6 +24,7 @@ export default function LoginPage() {
   const [modo, setModo] = useState<'login' | 'register'>(
     searchParams.get('modo') === 'register' ? 'register' : 'login'
   );
+  const [identificadorLogin, setIdentificadorLogin] = useState<string>('');
   const [email, setEmail] = useState<string>('');
   const [password, setPassword] = useState<string>('');
   const [nombreVisible, setNombreVisible] = useState<string>('');
@@ -35,6 +36,7 @@ export default function LoginPage() {
   const [codigoVinculacionInput, setCodigoVinculacionInput] = useState<string>('');
   const [parentesco, setParentesco] = useState<string>('Apoderado Titular');
   const [codigoGeneradoModal, setCodigoGeneradoModal] = useState<string | null>(null);
+  const [aliasRegistradoModal, setAliasRegistradoModal] = useState<string>('');
 
   const [cargando, setCargando] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,13 +58,14 @@ export default function LoginPage() {
   }, [modo]);
 
   const redirigirPorRol = (rolActivo: string) => {
+    const rolLimpio = (rolActivo || '').trim().toUpperCase();
     if (
-      rolActivo === 'COORDINADOR_UTP' ||
-      rolActivo === 'DOCENTE' ||
-      rolActivo === 'DOCENTE_UTP'
+      rolLimpio === 'COORDINADOR_UTP' ||
+      rolLimpio === 'DOCENTE' ||
+      rolLimpio === 'DOCENTE_UTP'
     ) {
       navigate('/dashboard', { replace: true });
-    } else if (rolActivo === 'ESTUDIANTE' || rolActivo === 'APODERADO') {
+    } else if (rolLimpio === 'ESTUDIANTE' || rolLimpio === 'APODERADO') {
       navigate('/aula', { replace: true });
     } else {
       navigate('/acceso-denegado', { replace: true });
@@ -75,29 +78,38 @@ export default function LoginPage() {
     setCargando(true);
 
     try {
-      const sesion =
-        modo === 'login'
-          ? await login(email, password)
-          : await register({
-              email_login: email,
-              password,
-              nombre_visible: nombreVisible,
-              alias_infantil: rol === 'ESTUDIANTE' ? aliasInfantil || 'Explorador' : null,
-              nombre_rol: rol,
-              curso_id:
-                rol === 'ESTUDIANTE' && cursoSeleccionado ? cursoSeleccionado : null,
-              codigo_vinculacion:
-                rol === 'APODERADO' && codigoVinculacionInput.trim().length === 4
-                  ? codigoVinculacionInput.trim()
-                  : null,
-              parentesco: rol === 'APODERADO' ? parentesco : null,
-            });
+      if (modo === 'login') {
+        const sesion = await login(identificadorLogin.trim(), password);
+        redirigirPorRol(sesion.rol_activo);
+        return;
+      }
 
-      if (
-        modo === 'register' &&
-        sesion.rol_activo === 'ESTUDIANTE' &&
-        sesion.codigo_vinculacion
-      ) {
+      const aliasLimpio = aliasInfantil.trim();
+      if (rol === 'ESTUDIANTE' && aliasLimpio.length < 2) {
+        throw new Error('Debes elegir un apodo o alias infantil de al menos 2 caracteres.');
+      }
+
+      if (rol === 'APODERADO' && !email.trim()) {
+        throw new Error('Debes ingresar un correo electrónico válido para tu cuenta de apoderado.');
+      }
+
+      const sesion = await register({
+        email_login: rol === 'APODERADO' ? email.trim().toLowerCase() : '',
+        password,
+        nombre_visible: nombreVisible.trim(),
+        alias_infantil: rol === 'ESTUDIANTE' ? aliasLimpio : null,
+        nombre_rol: rol,
+        curso_id:
+          rol === 'ESTUDIANTE' && cursoSeleccionado ? cursoSeleccionado : null,
+        codigo_vinculacion:
+          rol === 'APODERADO' && codigoVinculacionInput.trim().length === 4
+            ? codigoVinculacionInput.trim()
+            : null,
+        parentesco: rol === 'APODERADO' ? parentesco : null,
+      });
+
+      if (sesion.rol_activo === 'ESTUDIANTE' && sesion.codigo_vinculacion) {
+        setAliasRegistradoModal(sesion.alias_infantil || aliasLimpio);
         setCodigoGeneradoModal(sesion.codigo_vinculacion);
         return;
       }
@@ -146,7 +158,9 @@ export default function LoginPage() {
               <CheckCircle2 className="w-7 h-7" />
             </div>
             <div>
-              <h2 className="text-lg font-bold text-slate-900">¡Cuenta de Estudiante Creada!</h2>
+              <h2 className="text-lg font-bold text-slate-900">
+                ¡Cuenta de Estudiante Creada!
+              </h2>
               <p className="text-xs text-slate-600 mt-1">
                 Comparte este código de 4 dígitos con tu mamá, papá o apoderado para que se
                 vincule automáticamente contigo al registrarse:
@@ -161,8 +175,8 @@ export default function LoginPage() {
               </p>
             </div>
             <p className="text-[11px] text-slate-500">
-              Ahora puedes iniciar sesión con este correo y contraseña en la aplicación móvil del
-              estudiante.
+              Para iniciar sesión en la web o en la app móvil usarás tu apodo{' '}
+              <strong className="text-slate-700">{aliasRegistradoModal}</strong> y tu contraseña.
             </p>
             <button
               type="button"
@@ -172,7 +186,7 @@ export default function LoginPage() {
               }}
               className="w-full py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl font-semibold text-sm transition"
             >
-              Continuar
+              Continuar a mi Aula
             </button>
           </div>
         ) : (
@@ -217,7 +231,27 @@ export default function LoginPage() {
             )}
 
             <form onSubmit={handleSubmit} className="space-y-4">
-              {modo === 'register' && (
+              {modo === 'login' ? (
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Apodo infantil o Correo electrónico
+                  </label>
+                  <div className="relative">
+                    <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <input
+                      type="text"
+                      required
+                      placeholder="Ej: Pudú Explorador o correo@colegio.cl"
+                      value={identificadorLogin}
+                      onChange={(e) => setIdentificadorLogin(e.target.value)}
+                      className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    />
+                  </div>
+                  <p className="text-[11px] text-slate-500 mt-1">
+                    Estudiantes ingresan con su apodo; apoderados, docentes y UTP con su correo.
+                  </p>
+                </div>
+              ) : (
                 <>
                   <div>
                     <label className="block text-xs font-semibold text-slate-700 mb-1">
@@ -225,7 +259,11 @@ export default function LoginPage() {
                     </label>
                     <select
                       value={rol}
-                      onChange={(e) => setRol(e.target.value as RolRegistroPublico)}
+                      onChange={(e) => {
+                        const nuevoRol = e.target.value as RolRegistroPublico;
+                        setRol(nuevoRol);
+                        setError(null);
+                      }}
                       className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                     >
                       <option value="ESTUDIANTE">Estudiante (1° a 6° Básico)</option>
@@ -252,22 +290,27 @@ export default function LoginPage() {
                     </div>
                   </div>
 
-                  {rol === 'ESTUDIANTE' && (
+                  {rol === 'ESTUDIANTE' ? (
                     <>
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Alias infantil (Privacidad Ley 21.719)
+                          Apodo o alias infantil (Privacidad Ley 21.719)
                         </label>
                         <div className="relative">
                           <Sparkles className="w-4 h-4 text-amber-500 absolute left-3 top-2.5" />
                           <input
                             type="text"
+                            required
+                            minLength={2}
                             placeholder="Ej: Pudú Explorador"
                             value={aliasInfantil}
                             onChange={(e) => setAliasInfantil(e.target.value)}
                             className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
                           />
                         </div>
+                        <p className="text-[11px] text-slate-500 mt-1">
+                          Con este apodo y tu contraseña iniciarás sesión (no necesitas correo).
+                        </p>
                       </div>
 
                       <div>
@@ -291,69 +334,69 @@ export default function LoginPage() {
                         </p>
                       </div>
                     </>
-                  )}
+                  ) : (
+                    <>
+                      <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Código de vinculación del estudiante (4 dígitos)
+                          </label>
+                          <div className="relative">
+                            <KeyRound className="w-4 h-4 text-indigo-600 absolute left-3 top-2.5" />
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              pattern="\d{4}"
+                              maxLength={4}
+                              placeholder="Ej: 4829 (opcional)"
+                              value={codigoVinculacionInput}
+                              onChange={(e) =>
+                                setCodigoVinculacionInput(
+                                  e.target.value.replace(/\D/g, '').slice(0, 4)
+                                )
+                              }
+                              className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                            />
+                          </div>
+                        </div>
 
-                  {rol === 'APODERADO' && (
-                    <div className="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Código de vinculación del estudiante (4 dígitos)
-                        </label>
-                        <div className="relative">
-                          <KeyRound className="w-4 h-4 text-indigo-600 absolute left-3 top-2.5" />
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            pattern="\d{4}"
-                            maxLength={4}
-                            placeholder="Ej: 4829 (opcional)"
-                            value={codigoVinculacionInput}
-                            onChange={(e) =>
-                              setCodigoVinculacionInput(
-                                e.target.value.replace(/\D/g, '').slice(0, 4)
-                              )
-                            }
-                            className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-sm font-mono tracking-widest focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                          />
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-700 mb-1">
+                            Parentesco
+                          </label>
+                          <select
+                            value={parentesco}
+                            onChange={(e) => setParentesco(e.target.value)}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          >
+                            <option value="Apoderado Titular">Apoderado Titular</option>
+                            <option value="Madre">Madre</option>
+                            <option value="Padre">Padre</option>
+                            <option value="Tutor Legal">Tutor Legal</option>
+                          </select>
                         </div>
                       </div>
 
                       <div>
                         <label className="block text-xs font-semibold text-slate-700 mb-1">
-                          Parentesco
+                          Correo electrónico
                         </label>
-                        <select
-                          value={parentesco}
-                          onChange={(e) => setParentesco(e.target.value)}
-                          className="w-full px-3 py-2 border border-slate-300 rounded-xl text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                        >
-                          <option value="Apoderado Titular">Apoderado Titular</option>
-                          <option value="Madre">Madre</option>
-                          <option value="Padre">Padre</option>
-                          <option value="Tutor Legal">Tutor Legal</option>
-                        </select>
+                        <div className="relative">
+                          <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                          <input
+                            type="email"
+                            required
+                            placeholder="apoderado@familia.cl"
+                            value={email}
+                            onChange={(e) => setEmail(e.target.value)}
+                            className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                          />
+                        </div>
                       </div>
-                    </div>
+                    </>
                   )}
                 </>
               )}
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
-                  Correo electrónico
-                </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-                  <input
-                    type="email"
-                    required
-                    placeholder="usuario@colegio.cl"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                  />
-                </div>
-              </div>
 
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">

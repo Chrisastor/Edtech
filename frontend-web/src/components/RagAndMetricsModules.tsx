@@ -1,5 +1,4 @@
-
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   FileUp,
   BarChart3,
@@ -13,6 +12,8 @@ import {
   Save,
   X,
   Power,
+  Search,
+  RotateCcw,
 } from 'lucide-react';
 
 import {
@@ -59,6 +60,14 @@ export default function RagAndMetricsModules({
 
   const [error, setError] = useState<string | null>(null);
 
+  // Estados de búsqueda y filtros en guías.
+  const [busquedaGuia, setBusquedaGuia] = useState('');
+  const [filtroCursoId, setFiltroCursoId] = useState('');
+  const [filtroAsignaturaId, setFiltroAsignaturaId] = useState('');
+  const [filtroEstadoRag, setFiltroEstadoRag] = useState<
+    'TODAS' | 'ACTIVAS' | 'INACTIVAS'
+  >('TODAS');
+
   // Estados del CRUD de documentos.
   const [documentoEditando, setDocumentoEditando] =
     useState<string | null>(null);
@@ -82,7 +91,7 @@ export default function RagAndMetricsModules({
 
   const [cargandoMetricas, setCargandoMetricas] = useState(false);
 
-  // Mantener seleccionada una asignatura válida.
+  // Mantener seleccionada una asignatura válida para subir guías.
   useEffect(() => {
     if (
       asignaturas.length > 0 &&
@@ -94,7 +103,18 @@ export default function RagAndMetricsModules({
     }
   }, [asignaturas, asignaturaId]);
 
-  // Mantener seleccionado un curso válido.
+  // Limpiar filtro de asignatura si cambia el curso y no corresponde.
+  useEffect(() => {
+    if (!filtroAsignaturaId) return;
+    const asig = asignaturas.find(
+      (a) => a.asignatura_id === filtroAsignaturaId
+    );
+    if (filtroCursoId && asig && asig.curso_id !== filtroCursoId) {
+      setFiltroAsignaturaId('');
+    }
+  }, [filtroCursoId, filtroAsignaturaId, asignaturas]);
+
+  // Mantener seleccionado un curso válido en métricas.
   useEffect(() => {
     if (
       cursos.length > 0 &&
@@ -150,6 +170,87 @@ export default function RagAndMetricsModules({
     };
   }, [vista, cursoMetricaId]);
 
+  const mapaAsignaturas = useMemo(
+    () => new Map(asignaturas.map((a) => [a.asignatura_id, a])),
+    [asignaturas]
+  );
+
+  const mapaCursos = useMemo(
+    () => new Map(cursos.map((c) => [c.curso_id, c])),
+    [cursos]
+  );
+
+  const asignaturasDisponiblesFiltro = useMemo(
+    () =>
+      filtroCursoId
+        ? asignaturas.filter((a) => a.curso_id === filtroCursoId)
+        : asignaturas,
+    [asignaturas, filtroCursoId]
+  );
+
+  const documentosFiltrados = useMemo(() => {
+    const q = busquedaGuia.trim().toLowerCase();
+
+    return documentos.filter((doc) => {
+      const asig = mapaAsignaturas.get(doc.asignatura_id);
+      const cursoDocId = asig?.curso_id || '';
+
+      if (filtroCursoId && cursoDocId !== filtroCursoId) {
+        return false;
+      }
+
+      if (filtroAsignaturaId && doc.asignatura_id !== filtroAsignaturaId) {
+        return false;
+      }
+
+      if (filtroEstadoRag === 'ACTIVAS' && !doc.activo_rag) {
+        return false;
+      }
+
+      if (filtroEstadoRag === 'INACTIVAS' && doc.activo_rag) {
+        return false;
+      }
+
+      if (!q) return true;
+
+      const curso = cursoDocId ? mapaCursos.get(cursoDocId) : undefined;
+      const etiquetaCurso = curso
+        ? `${curso.nivel_basico}° básico ${curso.letra_paralelo} ${curso.anio_lectivo}`.toLowerCase()
+        : '';
+
+      return (
+        doc.titulo_guia.toLowerCase().includes(q) ||
+        doc.objetivo_oa.toLowerCase().includes(q) ||
+        doc.nombre_archivo.toLowerCase().includes(q) ||
+        (asig?.nombre_asignatura.toLowerCase().includes(q) ?? false) ||
+        (asig?.codigo_mineduc.toLowerCase().includes(q) ?? false) ||
+        etiquetaCurso.includes(q)
+      );
+    });
+  }, [
+    documentos,
+    mapaAsignaturas,
+    mapaCursos,
+    filtroCursoId,
+    filtroAsignaturaId,
+    filtroEstadoRag,
+    busquedaGuia,
+  ]);
+
+  const hayFiltrosActivos = Boolean(
+    busquedaGuia.trim() ||
+      filtroCursoId ||
+      filtroAsignaturaId ||
+      filtroEstadoRag !== 'TODAS'
+  );
+
+  const limpiarFiltrosGuias = () => {
+    setBusquedaGuia('');
+    setFiltroCursoId('');
+    setFiltroAsignaturaId('');
+    setFiltroEstadoRag('TODAS');
+  };
+
   // Subir y vectorizar PDF.
   const handleSubirPdf = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -160,8 +261,7 @@ export default function RagAndMetricsModules({
     setResultadoUpload(null);
     setMensajeDocumento(null);
 
-    const targetAsig =
-      asignaturaId || asignaturas[0]?.asignatura_id;
+    const targetAsig = asignaturaId || asignaturas[0]?.asignatura_id;
 
     const tituloLimpio = tituloGuia.trim();
     const oaLimpio = objetivoOa.trim();
@@ -218,15 +318,17 @@ export default function RagAndMetricsModules({
     }
   };
 
-  // Obtener nombre de asignatura.
+  // Obtener nombre de asignatura y curso si está disponible.
   const nombreAsignatura = (asigId: string) => {
-    const asignatura = asignaturas.find(
-      (item) => item.asignatura_id === asigId
-    );
+    const asignatura = mapaAsignaturas.get(asigId);
+    if (!asignatura) return asigId;
 
-    return asignatura
-      ? `${asignatura.nombre_asignatura} (${asignatura.codigo_mineduc})`
-      : asigId;
+    const curso = mapaCursos.get(asignatura.curso_id);
+    const prefijoCurso = curso
+      ? `${curso.nivel_basico}° Básico ${curso.letra_paralelo} · `
+      : '';
+
+    return `${prefijoCurso}${asignatura.nombre_asignatura} (${asignatura.codigo_mineduc})`;
   };
 
   // Iniciar edición de una guía.
@@ -444,14 +546,21 @@ export default function RagAndMetricsModules({
                     </option>
                   )}
 
-                  {asignaturas.map((a) => (
-                    <option
-                      key={a.asignatura_id}
-                      value={a.asignatura_id}
-                    >
-                      {a.nombre_asignatura} ({a.codigo_mineduc})
-                    </option>
-                  ))}
+                  {asignaturas.map((a) => {
+                    const curso = mapaCursos.get(a.curso_id);
+                    const prefijo = curso
+                      ? `${curso.nivel_basico}°${curso.letra_paralelo} - `
+                      : '';
+                    return (
+                      <option
+                        key={a.asignatura_id}
+                        value={a.asignatura_id}
+                      >
+                        {prefijo}
+                        {a.nombre_asignatura} ({a.codigo_mineduc})
+                      </option>
+                    );
+                  })}
                 </select>
               </div>
 
@@ -533,200 +642,267 @@ export default function RagAndMetricsModules({
           )}
         </div>
 
-        {/* LISTADO Y CRUD DE GUÍAS */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+        {/* LISTADO, BÚSQUEDA Y CRUD DE GUÍAS */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 className="text-sm font-bold text-slate-800">
-              Guías Curriculares Indexadas ({documentos.length})
+              Guías Curriculares Indexadas ({documentosFiltrados.length} de{' '}
+              {documentos.length})
             </h3>
+
+            {hayFiltrosActivos && (
+              <button
+                type="button"
+                onClick={limpiarFiltrosGuias}
+                className="text-xs font-semibold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                Limpiar filtros
+              </button>
+            )}
+          </div>
+
+          {/* BARRA DE BÚSQUEDA Y FILTROS */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="relative">
+              <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={busquedaGuia}
+                onChange={(e) => setBusquedaGuia(e.target.value)}
+                placeholder="Buscar por título, OA o PDF..."
+                className="w-full pl-9 pr-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+              />
+            </div>
+
+            <select
+              value={filtroCursoId}
+              onChange={(e) => setFiltroCursoId(e.target.value)}
+              className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+            >
+              <option value="">Todos los cursos</option>
+              {cursos.map((c) => (
+                <option key={c.curso_id} value={c.curso_id}>
+                  {c.nivel_basico}° Básico {c.letra_paralelo} ({c.anio_lectivo})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filtroAsignaturaId}
+              onChange={(e) => setFiltroAsignaturaId(e.target.value)}
+              className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+            >
+              <option value="">Todas las asignaturas</option>
+              {asignaturasDisponiblesFiltro.map((a) => (
+                <option key={a.asignatura_id} value={a.asignatura_id}>
+                  {a.nombre_asignatura} ({a.codigo_mineduc})
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={filtroEstadoRag}
+              onChange={(e) =>
+                setFiltroEstadoRag(
+                  e.target.value as 'TODAS' | 'ACTIVAS' | 'INACTIVAS'
+                )
+              }
+              className="px-3 py-2 border border-slate-300 rounded-lg text-xs bg-white"
+            >
+              <option value="TODAS">Estado RAG: Todas</option>
+              <option value="ACTIVAS">Solo RAG Activo</option>
+              <option value="INACTIVAS">Solo RAG Inactivo</option>
+            </select>
           </div>
 
           {mensajeDocumento && (
-            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-sm flex items-center gap-2">
               <CheckCircle2 className="w-4 h-4 shrink-0" />
               {mensajeDocumento}
             </div>
           )}
 
-          {documentos.length === 0 && (
+          {documentos.length === 0 ? (
             <div className="p-6 text-center text-sm text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300">
               Todavía no hay guías curriculares registradas.
             </div>
-          )}
+          ) : documentosFiltrados.length === 0 ? (
+            <div className="p-6 text-center text-sm text-slate-500 bg-slate-50 rounded-xl border border-dashed border-slate-300">
+              No se encontraron guías que coincidan con los filtros aplicados.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {documentosFiltrados.map((doc) => {
+                const editando =
+                  documentoEditando === doc.documento_id;
 
-          <div className="space-y-3">
-            {documentos.map((doc) => {
-              const editando =
-                documentoEditando === doc.documento_id;
+                const procesando =
+                  procesandoDocumento === doc.documento_id;
 
-              const procesando =
-                procesandoDocumento === doc.documento_id;
+                return (
+                  <div
+                    key={doc.documento_id}
+                    className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3"
+                  >
+                    {editando ? (
+                      <div className="space-y-3">
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Título de la guía
+                          </label>
 
-              return (
-                <div
-                  key={doc.documento_id}
-                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3"
-                >
-                  {editando ? (
-                    // FORMULARIO DE EDICIÓN.
-                    <div className="space-y-3">
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
-                          Título de la guía
-                        </label>
+                          <input
+                            type="text"
+                            value={tituloEdicion}
+                            onChange={(e) =>
+                              setTituloEdicion(e.target.value)
+                            }
+                            maxLength={200}
+                            disabled={procesando}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                          />
+                        </div>
 
-                        <input
-                          type="text"
-                          value={tituloEdicion}
-                          onChange={(e) =>
-                            setTituloEdicion(e.target.value)
-                          }
-                          maxLength={200}
-                          disabled={procesando}
-                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                        />
-                      </div>
+                        <div>
+                          <label className="block text-xs font-semibold text-slate-600 mb-1">
+                            Objetivo de Aprendizaje
+                          </label>
 
-                      <div>
-                        <label className="block text-xs font-semibold text-slate-600 mb-1">
-                          Objetivo de Aprendizaje
-                        </label>
+                          <input
+                            type="text"
+                            value={objetivoEdicion}
+                            onChange={(e) =>
+                              setObjetivoEdicion(e.target.value)
+                            }
+                            disabled={procesando}
+                            className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
+                          />
+                        </div>
 
-                        <input
-                          type="text"
-                          value={objetivoEdicion}
-                          onChange={(e) =>
-                            setObjetivoEdicion(e.target.value)
-                          }
-                          disabled={procesando}
-                          className="w-full px-3 py-2 border border-slate-300 rounded-lg text-sm bg-white"
-                        />
-                      </div>
-
-                      <div className="flex justify-end gap-2">
-                        <button
-                          type="button"
-                          onClick={cancelarEdicion}
-                          disabled={procesando}
-                          className="px-3 py-2 rounded-lg border border-slate-300 text-slate-600 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
-                        >
-                          <X className="w-4 h-4" />
-                          Cancelar
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            guardarEdicion(doc.documento_id)
-                          }
-                          disabled={procesando}
-                          className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1"
-                        >
-                          <Save className="w-4 h-4" />
-                          Guardar cambios
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    // INFORMACIÓN DE LA GUÍA.
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <p className="font-bold text-slate-900 text-sm">
-                          {doc.titulo_guia}
-                        </p>
-
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span
-                            className={`px-2 py-0.5 text-[11px] font-semibold rounded-full ${
-                              doc.activo_rag
-                                ? 'bg-emerald-100 text-emerald-800'
-                                : 'bg-slate-200 text-slate-600'
-                            }`}
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={cancelarEdicion}
+                            disabled={procesando}
+                            className="px-3 py-2 rounded-lg border border-slate-300 text-slate-600 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
                           >
-                            {doc.activo_rag
-                              ? 'RAG Activo'
-                              : 'RAG Inactivo'}
-                          </span>
+                            <X className="w-4 h-4" />
+                            Cancelar
+                          </button>
 
-                          <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-100 text-indigo-800">
-                            {doc.objetivo_oa}
-                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void guardarEdicion(doc.documento_id)
+                            }
+                            disabled={procesando}
+                            className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Save className="w-4 h-4" />
+                            Guardar cambios
+                          </button>
                         </div>
                       </div>
+                    ) : (
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <p className="font-bold text-slate-900 text-sm">
+                            {doc.titulo_guia}
+                          </p>
 
-                      <p className="text-xs text-slate-600">
-                        {nombreAsignatura(doc.asignatura_id)} • Archivo:{' '}
-                        {doc.nombre_archivo} (
-                        {(doc.peso_bytes / 1024).toFixed(1)} KB) •
-                        Chunks: {doc.total_chunks_vectorizados}
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className={`px-2 py-0.5 text-[11px] font-semibold rounded-full ${
+                                doc.activo_rag
+                                  ? 'bg-emerald-100 text-emerald-800'
+                                  : 'bg-slate-200 text-slate-600'
+                              }`}
+                            >
+                              {doc.activo_rag
+                                ? 'RAG Activo'
+                                : 'RAG Inactivo'}
+                            </span>
+
+                            <span className="px-2.5 py-0.5 text-xs font-semibold rounded-full bg-indigo-100 text-indigo-800">
+                              {doc.objetivo_oa}
+                            </span>
+                          </div>
+                        </div>
+
+                        <p className="text-xs text-slate-600">
+                          {nombreAsignatura(doc.asignatura_id)} • Archivo:{' '}
+                          {doc.nombre_archivo} (
+                          {(doc.peso_bytes / 1024).toFixed(1)} KB) •
+                          Chunks: {doc.total_chunks_vectorizados}
+                        </p>
+
+                        <p className="text-[11px] font-mono text-slate-400 break-all">
+                          SHA-256 (sync móvil): {doc.hash_sha256}
+                        </p>
+
+                        <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
+                          <button
+                            type="button"
+                            onClick={() => void cambiarEstadoRag(doc)}
+                            disabled={
+                              procesando ||
+                              documentoEditando !== null ||
+                              procesandoDocumento !== null
+                            }
+                            className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 disabled:opacity-50 ${
+                              doc.activo_rag
+                                ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
+                                : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                            }`}
+                          >
+                            <Power className="w-3.5 h-3.5" />
+                            {doc.activo_rag
+                              ? 'Desactivar RAG'
+                              : 'Activar RAG'}
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => iniciarEdicion(doc)}
+                            disabled={
+                              procesando ||
+                              documentoEditando !== null ||
+                              procesandoDocumento !== null
+                            }
+                            className="px-3 py-2 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                            Editar
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => void eliminarGuia(doc)}
+                            disabled={
+                              procesando ||
+                              documentoEditando !== null ||
+                              procesandoDocumento !== null
+                            }
+                            className="px-3 py-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                            Eliminar
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    {procesando && (
+                      <p className="text-xs text-indigo-600 font-medium">
+                        Procesando operación...
                       </p>
-
-                      <p className="text-[11px] font-mono text-slate-400 break-all">
-                        SHA-256 (sync móvil): {doc.hash_sha256}
-                      </p>
-
-                      {/* BOTONES CRUD */}
-                      <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-slate-200">
-                        <button
-                          type="button"
-                          onClick={() => cambiarEstadoRag(doc)}
-                          disabled={
-                            procesando ||
-                            documentoEditando !== null ||
-                            procesandoDocumento !== null
-                          }
-                          className={`px-3 py-2 rounded-lg text-xs font-semibold flex items-center gap-1 disabled:opacity-50 ${
-                            doc.activo_rag
-                              ? 'bg-amber-50 text-amber-700 hover:bg-amber-100'
-                              : 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                          }`}
-                        >
-                          <Power className="w-3.5 h-3.5" />
-                          {doc.activo_rag
-                            ? 'Desactivar RAG'
-                            : 'Activar RAG'}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => iniciarEdicion(doc)}
-                          disabled={
-                            procesando ||
-                            documentoEditando !== null ||
-                            procesandoDocumento !== null
-                          }
-                          className="px-3 py-2 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
-                          Editar
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => eliminarGuia(doc)}
-                          disabled={
-                            procesando ||
-                            documentoEditando !== null ||
-                            procesandoDocumento !== null
-                          }
-                          className="px-3 py-2 rounded-lg bg-red-50 text-red-700 hover:bg-red-100 text-xs font-semibold flex items-center gap-1 disabled:opacity-50"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                          Eliminar
-                        </button>
-                      </div>
-                    </>
-                  )}
-
-                  {procesando && (
-                    <p className="text-xs text-indigo-600 font-medium">
-                      Procesando operación...
-                    </p>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       </div>
     );

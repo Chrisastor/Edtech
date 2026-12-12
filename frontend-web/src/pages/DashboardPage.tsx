@@ -73,7 +73,7 @@ export default function DashboardPage() {
   const [errorCarga, setErrorCarga] = useState<string | null>(null);
 
   // --------------------------------------------------
-  // LISTADO Y CRUD DE DOCENTES
+  // LISTADO Y CRUD DE DOCENTES (COORDINADOR_UTP)
   // --------------------------------------------------
 
   const [docentes, setDocentes] = useState<DocenteItem[]>([]);
@@ -92,8 +92,12 @@ export default function DashboardPage() {
   const [mensajeDocente, setMensajeDocente] = useState<string | null>(null);
   const [errorDocente, setErrorDocente] = useState<string | null>(null);
 
-  // Cargar nómina de docentes
   const cargarDocentes = useCallback(async () => {
+    if (!esCoordinadorUTP) {
+      setDocentes([]);
+      return;
+    }
+
     setCargandoDocentes(true);
     setErrorDocente(null);
 
@@ -109,19 +113,24 @@ export default function DashboardPage() {
     } finally {
       setCargandoDocentes(false);
     }
-  }, []);
+  }, [esCoordinadorUTP]);
 
-  // Cargar docentes solamente para el coordinador UTP
   useEffect(() => {
     if (esCoordinadorUTP) {
       void cargarDocentes();
+    } else {
+      setDocentes([]);
     }
   }, [cargarDocentes, esCoordinadorUTP]);
 
-  // Filtrar docentes por nombre o correo
+  useEffect(() => {
+    if (!esCoordinadorUTP && (tab === 'utp' || tab === 'docentes')) {
+      setTab('cursos');
+    }
+  }, [esCoordinadorUTP, tab]);
+
   const docentesFiltrados = useMemo(() => {
     const q = filtroDocente.trim().toLowerCase();
-
     if (!q) return docentes;
 
     return docentes.filter(
@@ -131,18 +140,15 @@ export default function DashboardPage() {
     );
   }, [docentes, filtroDocente]);
 
-  // Iniciar edición
   const iniciarEdicionDocente = (docente: DocenteItem) => {
     setMensajeDocente(null);
     setErrorDocente(null);
-
     setEditandoDocenteId(docente.usuario_id);
     setNombreDocente(docente.nombre_visible);
     setEmailDocente(docente.email_login);
     setPasswordDocente('');
   };
 
-  // Cancelar edición
   const cancelarEdicionDocente = () => {
     setEditandoDocenteId(null);
     setNombreDocente('');
@@ -150,9 +156,9 @@ export default function DashboardPage() {
     setPasswordDocente('');
   };
 
-  // Crear o actualizar docente
   const handleGuardarDocente = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    if (!esCoordinadorUTP) return;
 
     setMensajeDocente(null);
     setErrorDocente(null);
@@ -191,7 +197,6 @@ export default function DashboardPage() {
         setMensajeDocente(
           `Datos actualizados para ${actualizado.nombre_visible} (${actualizado.email_login}).`
         );
-
         cancelarEdicionDocente();
       } else {
         const creado = await apiService.crearDocente({
@@ -203,7 +208,6 @@ export default function DashboardPage() {
         setMensajeDocente(
           `Cuenta DOCENTE habilitada para ${creado.nombre_visible} (${correoLimpio}).`
         );
-
         setNombreDocente('');
         setEmailDocente('');
         setPasswordDocente('');
@@ -222,12 +226,12 @@ export default function DashboardPage() {
     }
   };
 
-  // Eliminar docente
   const handleEliminarDocente = async (docente: DocenteItem) => {
+    if (!esCoordinadorUTP) return;
+
     const confirmar = window.confirm(
       `¿Seguro que deseas eliminar la cuenta docente de ${docente.nombre_visible} (${docente.email_login})?`
     );
-
     if (!confirmar) return;
 
     setMensajeDocente(null);
@@ -244,7 +248,6 @@ export default function DashboardPage() {
       setMensajeDocente(
         `Cuenta docente de ${docente.nombre_visible} eliminada.`
       );
-
       await cargarDocentes();
       await cargarTodo();
     } catch (err) {
@@ -448,13 +451,8 @@ export default function DashboardPage() {
     (item) => !item.soloUTP || esCoordinadorUTP
   );
 
-  // --------------------------------------------------
-  // RENDER
-  // --------------------------------------------------
-
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-slate-100">
-      {/* Barra lateral */}
       <aside className="w-full md:w-64 bg-slate-900 text-white flex flex-col shrink-0">
         <div className="p-5 border-b border-slate-800 flex items-center gap-3">
           <div className="p-2 bg-indigo-600 rounded-lg">
@@ -511,7 +509,6 @@ export default function DashboardPage() {
         </div>
       </aside>
 
-      {/* Contenido principal */}
       <main className="flex-1 p-5 md:p-8 overflow-y-auto">
         <header className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <div>
@@ -530,7 +527,7 @@ export default function DashboardPage() {
               onClick={() => {
                 void cargarTodo();
 
-                if (tab === 'docentes') {
+                if (tab === 'docentes' && esCoordinadorUTP) {
                   void cargarDocentes();
                 }
               }}
@@ -562,7 +559,6 @@ export default function DashboardPage() {
           </div>
         </header>
 
-        {/* Errores de sincronización general */}
         {errorCarga && (
           <div className="mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 mt-0.5 shrink-0 text-amber-700" />
@@ -576,7 +572,6 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Dashboard UTP original */}
         {tab === 'utp' && esCoordinadorUTP && (
           <UtpDashboard
             cursos={cursos}
@@ -586,10 +581,8 @@ export default function DashboardPage() {
           />
         )}
 
-        {/* Gestión de docentes */}
         {tab === 'docentes' && esCoordinadorUTP && (
           <div className="grid grid-cols-1 xl:grid-cols-3 gap-6">
-            {/* Formulario crear / editar */}
             <section className="bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4 h-fit">
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-2">
@@ -700,7 +693,6 @@ export default function DashboardPage() {
               </form>
             </section>
 
-            {/* Listado de docentes */}
             <section className="xl:col-span-2 bg-white rounded-2xl border border-slate-200 p-6 shadow-sm space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                 <div>
@@ -823,7 +815,6 @@ export default function DashboardPage() {
           </div>
         )}
 
-        {/* Módulos académicos originales */}
         {(tab === 'cursos' ||
           tab === 'matriculas' ||
           tab === 'comunicados') && (
@@ -840,7 +831,6 @@ export default function DashboardPage() {
           />
         )}
 
-        {/* Módulos RAG y métricas originales */}
         {(tab === 'guias' || tab === 'metricas') && (
           <RagAndMetricsModules
             vista={tab}

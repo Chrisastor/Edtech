@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Plus,
   CheckCircle2,
@@ -9,6 +9,7 @@ import {
   Pencil,
   Trash2,
   X,
+  Search,
 } from 'lucide-react';
 import {
   AsignaturaOut,
@@ -57,6 +58,7 @@ export default function AcademicModules({
   const [asigCursoId, setAsigCursoId] = useState<string>(cursos[0]?.curso_id || '');
   const [nombreAsignatura, setNombreAsignatura] = useState<string>('');
   const [codigoMineduc, setCodigoMineduc] = useState<string>('');
+  const [filtroAsignatura, setFiltroAsignatura] = useState<string>('');
 
   // Estado Matrícula + Vínculo Parental
   const [matCursoId, setMatCursoId] = useState<string>(cursos[0]?.curso_id || '');
@@ -68,51 +70,82 @@ export default function AcademicModules({
   const [comCursoId, setComCursoId] = useState<string>(cursos[0]?.curso_id || '');
   const [comTitulo, setComTitulo] = useState<string>('');
   const [comFecha, setComFecha] = useState<string>('2026-12-10');
+  const [filtroComunicado, setFiltroComunicado] = useState<string>('');
 
   useEffect(() => {
-    const primerCurso = cursos[0]?.curso_id || '';
-    if (cursos.length > 0) {
-      if (!cursos.some((c) => c.curso_id === asigCursoId)) {
-        setAsigCursoId(primerCurso);
-      }
-      if (!cursos.some((c) => c.curso_id === matCursoId)) {
-        setMatCursoId(primerCurso);
-      }
-      if (!cursos.some((c) => c.curso_id === comCursoId)) {
-        setComCursoId(primerCurso);
-      }
-    } else {
+    if (cursos.length === 0) {
       setAsigCursoId('');
       setMatCursoId('');
       setComCursoId('');
+      return;
     }
-  }, [cursos, asigCursoId, matCursoId, comCursoId]);
+
+    const idsCursos = new Set(cursos.map((c) => c.curso_id));
+    const primerCurso = cursos[0].curso_id;
+
+    setAsigCursoId((prev) => (prev && idsCursos.has(prev) ? prev : primerCurso));
+    setMatCursoId((prev) => (prev && idsCursos.has(prev) ? prev : primerCurso));
+    setComCursoId((prev) => (prev && idsCursos.has(prev) ? prev : primerCurso));
+  }, [cursos]);
 
   useEffect(() => {
-    if (estudiantes.length > 0 && !estudiantes.some((e) => e.usuario_id === estudianteId)) {
-      setEstudianteId(estudiantes[0].usuario_id);
-    } else if (estudiantes.length === 0) {
+    if (estudiantes.length === 0) {
       setEstudianteId('');
+      return;
     }
-  }, [estudiantes, estudianteId]);
+    const idsEst = new Set(estudiantes.map((e) => e.usuario_id));
+    setEstudianteId((prev) => (prev && idsEst.has(prev) ? prev : estudiantes[0].usuario_id));
+  }, [estudiantes]);
 
   useEffect(() => {
-    if (apoderados.length > 0 && !apoderados.some((a) => a.usuario_id === apoderadoId)) {
-      setApoderadoId(apoderados[0].usuario_id);
-    } else if (apoderados.length === 0) {
+    if (apoderados.length === 0) {
       setApoderadoId('');
+      return;
     }
-  }, [apoderados, apoderadoId]);
+    const idsApo = new Set(apoderados.map((a) => a.usuario_id));
+    setApoderadoId((prev) => (prev && idsApo.has(prev) ? prev : apoderados[0].usuario_id));
+  }, [apoderados]);
 
   const limpiarAvisos = () => {
     setMensaje(null);
     setError(null);
   };
 
+  const mapaCursos = useMemo(
+    () => new Map(cursos.map((item) => [item.curso_id, item])),
+    [cursos]
+  );
+
   const etiquetaCurso = (cursoId: string) => {
-    const c = cursos.find((item) => item.curso_id === cursoId);
+    const c = mapaCursos.get(cursoId);
     return c ? `${c.nivel_basico}° Básico ${c.letra_paralelo} (${c.anio_lectivo})` : cursoId;
   };
+
+  const asignaturasFiltradas = useMemo(() => {
+    const q = filtroAsignatura.trim().toLowerCase();
+    if (!q) return asignaturas;
+    return asignaturas.filter((a) => {
+      const textoCurso = etiquetaCurso(a.curso_id).toLowerCase();
+      return (
+        a.nombre_asignatura.toLowerCase().includes(q) ||
+        a.codigo_mineduc.toLowerCase().includes(q) ||
+        textoCurso.includes(q)
+      );
+    });
+  }, [asignaturas, filtroAsignatura, mapaCursos]);
+
+  const comunicadosFiltrados = useMemo(() => {
+    const q = filtroComunicado.trim().toLowerCase();
+    if (!q) return comunicados;
+    return comunicados.filter((com) => {
+      const textoCurso = etiquetaCurso(com.curso_id).toLowerCase();
+      return (
+        com.titulo.toLowerCase().includes(q) ||
+        com.fecha_evento.toLowerCase().includes(q) ||
+        textoCurso.includes(q)
+      );
+    });
+  }, [comunicados, filtroComunicado, mapaCursos]);
 
   // --- CRUD CURSOS ---
   const iniciarEdicionCurso = (c: CursoOut) => {
@@ -249,7 +282,9 @@ export default function AcademicModules({
           nombre_asignatura: nombreLimpio,
           codigo_mineduc: codigoLimpio,
         });
-        setMensaje(`Asignatura ${creada.nombre_asignatura} (${creada.codigo_mineduc}) registrada.`);
+        setMensaje(
+          `Asignatura ${creada.nombre_asignatura} (${creada.codigo_mineduc}) registrada.`
+        );
         setNombreAsignatura('');
         setCodigoMineduc('');
       }
@@ -341,7 +376,8 @@ export default function AcademicModules({
         titulo: tituloLimpio,
         fecha_evento: comFecha,
       });
-      setMensaje(`${res.mensaje} (ID: ${res.comunicado_id.slice(0, 8)}...)`);
+      const sufijoId = res.comunicado_id ? ` (ID: ${res.comunicado_id.slice(0, 8)}...)` : '';
+      setMensaje(`${res.mensaje}${sufijoId}`);
       setComTitulo('');
       await onRefresh();
     } catch (err) {
@@ -589,54 +625,68 @@ export default function AcademicModules({
               </form>
             )}
 
-            <div>
-              <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">
-                Asignaturas Registradas ({asignaturas.length})
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h3 className="text-xs font-bold text-slate-500 uppercase">
+                Asignaturas Registradas ({asignaturasFiltradas.length} de {asignaturas.length})
               </h3>
-              <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
-                {asignaturas.length === 0 ? (
-                  <p className="px-4 py-3 text-xs text-slate-500">
-                    No hay asignaturas registradas aún.
-                  </p>
-                ) : (
-                  asignaturas.map((a) => (
-                    <div
-                      key={a.asignatura_id}
-                      className="px-4 py-2.5 flex justify-between items-center text-sm"
-                    >
-                      <div>
-                        <p className="font-semibold text-slate-800">{a.nombre_asignatura}</p>
-                        <p className="text-xs text-slate-500">{etiquetaCurso(a.curso_id)}</p>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="px-2 py-0.5 text-xs font-mono font-semibold bg-indigo-50 text-indigo-700 rounded">
-                          {a.codigo_mineduc}
-                        </span>
-                        {!soloLectura && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => iniciarEdicionAsignatura(a)}
-                              title="Editar asignatura"
-                              className="p-1.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
-                            >
-                              <Pencil className="w-4 h-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleEliminarAsignatura(a)}
-                              title="Eliminar asignatura"
-                              className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                            >
-                              <Trash2 className="w-4 h-4" />
-                            </button>
-                          </>
-                        )}
-                      </div>
+              {asignaturas.length > 3 && (
+                <div className="relative w-full sm:w-52">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={filtroAsignatura}
+                    onChange={(e) => setFiltroAsignatura(e.target.value)}
+                    placeholder="Filtrar asignatura o código..."
+                    className="w-full pl-8 pr-2.5 py-1 border border-slate-300 rounded-lg text-xs"
+                  />
+                </div>
+              )}
+            </div>
+            <div className="divide-y divide-slate-100 border border-slate-200 rounded-xl overflow-hidden">
+              {asignaturasFiltradas.length === 0 ? (
+                <p className="px-4 py-3 text-xs text-slate-500">
+                  {asignaturas.length === 0
+                    ? 'No hay asignaturas registradas aún.'
+                    : 'No hay asignaturas que coincidan con el filtro.'}
+                </p>
+              ) : (
+                asignaturasFiltradas.map((a) => (
+                  <div
+                    key={a.asignatura_id}
+                    className="px-4 py-2.5 flex justify-between items-center text-sm"
+                  >
+                    <div>
+                      <p className="font-semibold text-slate-800">{a.nombre_asignatura}</p>
+                      <p className="text-xs text-slate-500">{etiquetaCurso(a.curso_id)}</p>
                     </div>
-                  ))
-                )}
-              </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2 py-0.5 text-xs font-mono font-semibold bg-indigo-50 text-indigo-700 rounded">
+                        {a.codigo_mineduc}
+                      </span>
+                      {!soloLectura && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() => iniciarEdicionAsignatura(a)}
+                            title="Editar asignatura"
+                            className="p-1.5 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 rounded-lg transition"
+                          >
+                            <Pencil className="w-4 h-4" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleEliminarAsignatura(a)}
+                            title="Eliminar asignatura"
+                            className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                          >
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
         </div>
@@ -850,36 +900,58 @@ export default function AcademicModules({
             </form>
           )}
 
-          <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">
-            Comunicados Publicados ({comunicados.length})
-          </h3>
-          <div className="space-y-2.5">
-            {comunicados.map((com) => (
-              <div
-                key={com.comunicado_id}
-                className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
-              >
-                <div>
-                  <p className="font-semibold text-slate-900 text-sm">{com.titulo}</p>
-                  <p className="text-xs text-slate-500">{etiquetaCurso(com.curso_id)}</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-1 text-xs font-semibold bg-indigo-100 text-indigo-800 rounded-full w-fit">
-                    Evento: {com.fecha_evento}
-                  </span>
-                  {!soloLectura && (
-                    <button
-                      type="button"
-                      onClick={() => handleEliminarComunicado(com)}
-                      title="Eliminar comunicado"
-                      className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+            <h3 className="text-xs font-bold text-slate-500 uppercase">
+              Comunicados Publicados ({comunicadosFiltrados.length} de {comunicados.length})
+            </h3>
+            {comunicados.length > 3 && (
+              <div className="relative w-full sm:w-56">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={filtroComunicado}
+                  onChange={(e) => setFiltroComunicado(e.target.value)}
+                  placeholder="Buscar comunicado o curso..."
+                  className="w-full pl-8 pr-2.5 py-1 border border-slate-300 rounded-lg text-xs"
+                />
               </div>
-            ))}
+            )}
+          </div>
+          <div className="space-y-2.5">
+            {comunicadosFiltrados.length === 0 ? (
+              <p className="text-xs text-slate-500 bg-slate-50 border border-slate-200 rounded-xl p-4">
+                {comunicados.length === 0
+                  ? 'No hay comunicados publicados aún.'
+                  : 'No hay comunicados que coincidan con la búsqueda.'}
+              </p>
+            ) : (
+              comunicadosFiltrados.map((com) => (
+                <div
+                  key={com.comunicado_id}
+                  className="p-4 rounded-xl border border-slate-200 bg-slate-50/70 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
+                >
+                  <div>
+                    <p className="font-semibold text-slate-900 text-sm">{com.titulo}</p>
+                    <p className="text-xs text-slate-500">{etiquetaCurso(com.curso_id)}</p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="px-2.5 py-1 text-xs font-semibold bg-indigo-100 text-indigo-800 rounded-full w-fit">
+                      Evento: {com.fecha_evento}
+                    </span>
+                    {!soloLectura && (
+                      <button
+                        type="button"
+                        onClick={() => handleEliminarComunicado(com)}
+                        title="Eliminar comunicado"
+                        className="p-1.5 text-slate-600 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))
+            )}
           </div>
         </div>
       )}

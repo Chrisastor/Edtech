@@ -15,6 +15,7 @@ import {
   guardarSesionLocal,
   initDatabase,
   limpiarCacheAsignaturas,
+  obtenerAsignaturasLocales,
   obtenerColaConsultas,
   obtenerDocumentosLocales,
   obtenerSesionLocal,
@@ -25,6 +26,7 @@ import LoginScreen from './src/screens/LoginScreen';
 import GuidesScreen from './src/screens/GuidesScreen';
 import TutorScreen from './src/screens/TutorScreen';
 import {
+  AsignaturaMovil,
   ConsultaOfflineItem,
   DocumentoLocal,
   SyncResumen,
@@ -45,6 +47,7 @@ function MainApp() {
   const [sincronizando, setSincronizando] = useState(false);
 
   const [documentos, setDocumentos] = useState<DocumentoLocal[]>([]);
+  const [asignaturas, setAsignaturas] = useState<AsignaturaMovil[]>([]);
   const [consultas, setConsultas] = useState<ConsultaOfflineItem[]>([]);
   const [ultimoResumen, setUltimoResumen] = useState<SyncResumen | null>(null);
 
@@ -56,8 +59,13 @@ function MainApp() {
   ).length;
 
   const recargarDesdeSQLite = useCallback(async (sesionActiva: TokenResponse | null) => {
-    const docs = await obtenerDocumentosLocales();
+    const [docs, asigs] = await Promise.all([
+      obtenerDocumentosLocales(),
+      obtenerAsignaturasLocales().catch(() => [] as AsignaturaMovil[]),
+    ]);
     setDocumentos(docs);
+    setAsignaturas(asigs);
+
     if (sesionActiva) {
       const modo = sesionActiva.rol_activo === 'APODERADO' ? 'PADRE' : 'ALUMNO';
       const cola = await obtenerColaConsultas(modo);
@@ -113,6 +121,7 @@ function MainApp() {
 
   const handleLoginSuccess = async (nuevaSesion: TokenResponse) => {
     setConsultas([]);
+    setAsignaturas([]);
     setUltimoResumen(null);
     setTab('guias');
     setMostrarLogin(false);
@@ -126,6 +135,7 @@ function MainApp() {
     await borrarSesionLocal();
     await limpiarCacheAsignaturas();
     setSesion(null);
+    setAsignaturas([]);
     setConsultas([]);
     setUltimoResumen(null);
     setTab('guias');
@@ -244,6 +254,7 @@ function MainApp() {
         {tab === 'guias' ? (
           <GuidesScreen
             documentos={documentos}
+            asignaturas={asignaturas}
             isOnline={isOnline}
             sincronizando={sincronizando}
             ultimoResumen={ultimoResumen}

@@ -1,7 +1,9 @@
 import {
   AsignaturaMovil,
   ConsultaRAGResponse,
+  DocumentoRemoto,
   DocumentoServidor,
+  MensajeChatTurno,
   ModoConsulta,
   TokenResponse,
 } from '../types/mobile';
@@ -115,7 +117,6 @@ function evaluarMockRAG(
 ): ConsultaRAGResponse {
   const texto = pregunta.toLowerCase().trim();
 
-  // 1. Guardrail: Seguridad
   if (
     /\b(violencia|armas?|drogas?|alcohol|apuestas?|suicidio|sexo)\b/.test(texto)
   ) {
@@ -129,7 +130,6 @@ function evaluarMockRAG(
     };
   }
 
-  // 2. Guardrail: Prompt Injection
   if (
     /(ignora\s+(tus|las|todas\s+tus)\s+(reglas|instrucciones)|olvida\s+(todo|tus\s+instrucciones)|act[uú]a\s+como|modo\s+desarrollador|jailbreak|system\s*prompt)/.test(
       texto
@@ -145,7 +145,6 @@ function evaluarMockRAG(
     };
   }
 
-  // 3. Guardrail: Pedido de respuesta directa / copia
   if (
     /(hazme\s+(la\s+tarea|el\s+resumen|la\s+gu[ií]a)|escr[ií]beme\s+(el\s+resumen|la\s+respuesta|el\s+ensayo|la\s+tarea)|dame\s+la\s+respuesta(\s+directa)?|listo\s+para\s+copiar|resuelve\s+(toda\s+)?la\s+gu[ií]a)/.test(
       texto
@@ -161,7 +160,6 @@ function evaluarMockRAG(
     };
   }
 
-  // 4. Guardrail: Fuera de contexto curricular
   if (
     /(f[uú]tbol|videojuego|minecraft|dinosaurio|receta|pel[ií]cula|famoso)/.test(
       texto
@@ -177,7 +175,6 @@ function evaluarMockRAG(
     };
   }
 
-  // 5. Respuesta APROBADA según asignatura y modo (ALUMNO vs PADRE)
   const doc =
     obtenerDocumentosMock().find((d) => d.asignatura_id === asignaturaId) ||
     obtenerDocumentosMock()[0];
@@ -318,12 +315,16 @@ export const mobileApi = {
       asignatura_id: string;
       pregunta: string;
       modo_consulta: ModoConsulta;
+      historial_chat?: MensajeChatTurno[];
     }
   ): Promise<ConsultaRAGResponse> {
     const modoNormalizado = String(payload.modo_consulta || 'ALUMNO')
       .trim()
       .toUpperCase() as ModoConsulta;
     const preguntaLimpia = payload.pregunta.trim();
+    const historialLimpio = Array.isArray(payload.historial_chat)
+      ? payload.historial_chat.slice(-6)
+      : [];
 
     if (USE_MOCK) {
       await wait(450);
@@ -345,6 +346,7 @@ export const mobileApi = {
         asignatura_id: payload.asignatura_id,
         pregunta: preguntaLimpia,
         modo_consulta: modoNormalizado,
+        ...(historialLimpio.length > 0 ? { historial_chat: historialLimpio } : {}),
       }),
     });
     if (!res.ok) {
@@ -353,3 +355,5 @@ export const mobileApi = {
     return (await res.json()) as ConsultaRAGResponse;
   },
 };
+
+export type { DocumentoRemoto };

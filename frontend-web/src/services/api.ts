@@ -1,4 +1,3 @@
-
 const rawBaseUrl =
   import.meta.env.VITE_API_URL ||
   import.meta.env.VITE_API_BASE_URL ||
@@ -58,7 +57,13 @@ export interface DocumentoCurricularResponse {
   peso_bytes: number;
   hash_sha256: string;
   activo_rag: boolean;
+  resumen_offline?: string;
   total_chunks_vectorizados: number;
+}
+
+export interface MensajeChatTurnoApi {
+  rol: 'USUARIO' | 'TUTOR';
+  texto: string;
 }
 
 type UnauthorizedCallback = () => void;
@@ -146,10 +151,7 @@ export function saveAuthSession(
     localStorage.setItem(TOKEN_STORAGE_KEY, token);
 
     if (sessionData) {
-      localStorage.setItem(
-        SESSION_STORAGE_KEY,
-        JSON.stringify(sessionData)
-      );
+      localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(sessionData));
 
       if (sessionData.rol_activo === 'COORDINADOR_UTP') {
         localStorage.removeItem(UTP_CLOSED_AT_KEY);
@@ -289,10 +291,7 @@ async function request<T>(
 
   const controller = new AbortController();
 
-  const timer = window.setTimeout(
-    () => controller.abort(),
-    timeoutMs
-  );
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
 
   let response: Response;
 
@@ -553,16 +552,13 @@ export const apiService = {
   },
 
   eliminarCurso(cursoId: string) {
-    return request<void>(
-      `/cursos/${encodeURIComponent(cursoId)}`,
-      { method: 'DELETE' }
-    );
+    return request<void>(`/cursos/${encodeURIComponent(cursoId)}`, {
+      method: 'DELETE',
+    });
   },
 
   listarAsignaturas(cursoId?: string) {
-    const query = cursoId
-      ? `?curso_id=${encodeURIComponent(cursoId)}`
-      : '';
+    const query = cursoId ? `?curso_id=${encodeURIComponent(cursoId)}` : '';
 
     return request<
       Array<{
@@ -639,9 +635,7 @@ export const apiService = {
   },
 
   listarMatriculas(cursoId?: string) {
-    const query = cursoId
-      ? `?curso_id=${encodeURIComponent(cursoId)}`
-      : '';
+    const query = cursoId ? `?curso_id=${encodeURIComponent(cursoId)}` : '';
 
     return request<
       Array<{
@@ -670,9 +664,7 @@ export const apiService = {
   },
 
   listarComunicados(cursoId?: string) {
-    const query = cursoId
-      ? `?curso_id=${encodeURIComponent(cursoId)}`
-      : '';
+    const query = cursoId ? `?curso_id=${encodeURIComponent(cursoId)}` : '';
 
     return request<
       Array<{
@@ -706,24 +698,40 @@ export const apiService = {
     );
   },
 
-  listarDocumentos(asignaturaId?: string) {
-    const query = asignaturaId
-      ? `?asignatura_id=${encodeURIComponent(asignaturaId)}`
-      : '';
+  listarDocumentos(filtros?: {
+    cursoId?: string;
+    asignaturaId?: string;
+    q?: string;
+    soloActivos?: boolean;
+    limit?: number;
+    offset?: number;
+  }) {
+    const params = new URLSearchParams();
+    if (filtros?.cursoId) params.set('curso_id', filtros.cursoId);
+    if (filtros?.asignaturaId) params.set('asignatura_id', filtros.asignaturaId);
+    if (filtros?.q?.trim()) params.set('q', filtros.q.trim());
+    if (typeof filtros?.soloActivos === 'boolean') {
+      params.set('solo_activos', String(filtros.soloActivos));
+    }
+    if (typeof filtros?.limit === 'number') {
+      params.set('limit', String(filtros.limit));
+    }
+    if (typeof filtros?.offset === 'number') {
+      params.set('offset', String(filtros.offset));
+    }
 
+    const query = params.toString();
     return request<DocumentoCurricularResponse[]>(
-      `/documentos${query}`
+      `/documentos${query ? `?${query}` : ''}`
     );
   },
 
-  // Obtener un documento curricular por su ID.
   obtenerDocumento(documentoId: string) {
     return request<DocumentoCurricularResponse>(
       `/documentos/${encodeURIComponent(documentoId)}`
     );
   },
 
-  // Actualizar título, OA o estado RAG.
   actualizarDocumento(
     documentoId: string,
     payload: {
@@ -741,7 +749,6 @@ export const apiService = {
     );
   },
 
-  // Eliminar documento, embeddings y PDF desde el backend.
   eliminarDocumento(documentoId: string) {
     return request<void>(
       `/documentos/${encodeURIComponent(documentoId)}`,
@@ -767,9 +774,7 @@ export const apiService = {
     const nombre = params.archivoPdf.name.toLowerCase();
 
     if (!nombre.endsWith('.pdf')) {
-      throw new Error(
-        'Solo se permiten documentos con extensión .pdf.'
-      );
+      throw new Error('Solo se permiten documentos con extensión .pdf.');
     }
 
     const formData = new FormData();
@@ -795,6 +800,7 @@ export const apiService = {
     asignatura_id: string;
     pregunta: string;
     modo_consulta: 'ALUMNO' | 'PADRE';
+    historial_chat?: MensajeChatTurnoApi[];
   }) {
     return request<{
       respuesta_tutor: string;
@@ -821,8 +827,6 @@ export const apiService = {
       consultas_contextualizadas_exitosas: number;
       kpi_03_tasa_precision_rag_porcentaje: number;
       objetivos_aprendizaje_mas_consultados: Record<string, number>;
-    }>(
-      `/rag/metricas-curso/${encodeURIComponent(cursoId)}`
-    );
+    }>(`/rag/metricas-curso/${encodeURIComponent(cursoId)}`);
   },
 };
